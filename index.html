@@ -390,6 +390,29 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .ext-d{font-size:11.5px;color:var(--dim2)}
 .ext-s{font-size:11px;color:var(--dim2);margin-top:1px}
 .ext-sub{font-size:11.5px;margin-top:5px;font-weight:600;color:var(--gr)}
+/* 12/11/2026 — rolagem do mês e marcos sem dinheiro: faixa fina no extrato */
+.fita{padding:7px 14px;background:var(--pn2);border-bottom:1px solid var(--ln);
+  font-size:12px;line-height:1.45;color:var(--dim)}
+/* três números lado a lado dentro do empréstimo aberto */
+.tiles.tres{grid-template-columns:1fr 1fr 1fr}
+.tiles.tres .tile{padding:9px 7px;min-height:50px}
+.tiles.tres .tile-v .mono{font-size:12px}
+@media (max-width:359px){.tiles.tres{grid-template-columns:1fr}}
+/* botão de registrar preso no rodapé da tela Receber (acima das abas) */
+.rodape-fixo{position:sticky;bottom:calc(69px + env(safe-area-inset-bottom));z-index:60;
+  background:var(--bg);border-top:1px solid var(--ln);padding:10px 14px;margin-top:14px}
+@media (min-width:900px){.rodape-fixo{bottom:0}}
+.aviso-venc{margin:10px 14px 0;border-left:3px solid var(--am);background:var(--pn);
+  border-radius:0 10px 10px 0;padding:9px 12px;font-size:12.5px;line-height:1.45}
+.aviso-venc b{color:var(--am)}
+/* três quadros colados do bloco de PIX (Relatórios) */
+.trio{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--ln);
+  border:1px solid var(--ln);border-radius:12px;overflow:hidden;margin:0 14px}
+.trio-i{background:var(--pn);padding:9px 8px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.trio-l{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2);
+  font-family:Archivo,sans-serif}
+.trio-v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:359px){.trio{grid-template-columns:1fr}}
 
 /* gráfico de barras do lucro por mês */
 .graf{display:flex;align-items:flex-end;gap:8px;height:104px;margin-top:12px}
@@ -574,7 +597,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 // tinha resposta.
 // REGRA AO PUBLICAR: trocar esta data E a do `var VERSAO` dentro do sw.js.
 // As duas, sempre juntas, com o mesmo valor.
-var VERSAO_APP = '2026-10-05.3';
+var VERSAO_APP = '2026-11-12.1';
 
 var CONFIG = {
 
@@ -1818,12 +1841,24 @@ function accrueParcelas(){
   if(changed)save(tocados);
   return changed;
 }
-function payParcela(loanId,pid){
+function pedirParcela(loanId,pid){
+  var l=loans.find(function(x){return x.id===loanId;});if(!l||!l.parcelas)return;
+  var p=l.parcelas.find(function(x){return x.id===pid;});if(!p||p.paid)return;
+  var a='\''+_js(loanId)+'\',\''+_js(pid)+'\'';
+  modal('<div class="modal-header"><span class="modal-title">Receber parcela</span>'
+    +'<button class="modal-close" onclick="closeModal()" aria-label="Fechar">'+sv(I.x,18)+'</button></div>'
+    +'<div style="font-size:13.5px;color:var(--dim)">'+esc(l.name)+' · '+p.n+'ª parcela de '+l.parcelas.length+'</div>'
+    +'<div style="margin:6px 0 14px">'+din(p.currentAmount,26)+'</div>'
+    +'<div class="btn-fila"><button class="btn btn-ac" onclick="closeModal();payParcela('+a+',\'pix\')">Recebi por PIX</button>'
+    +'<button class="btn btn-gh" onclick="closeModal();payParcela('+a+',\'dinheiro\')">Em dinheiro</button></div>'
+    +'<button class="btn-txt" style="width:100%;margin-top:4px" onclick="closeModal()">Cancelar</button>');
+}
+function payParcela(loanId,pid,forma){
   var l=loans.find(function(x){return x.id===loanId;});if(!l||!l.parcelas)return;
   var p=l.parcelas.find(function(x){return x.id===pid;});if(!p||p.paid)return;
   p.paid=true;p.paidDate=today();
   l.history=l.history||[];
-  l.history.push({date:today(),type:'pagamento_final',value:p.currentAmount,note:'Parcela '+p.n+'/'+l.parcelas.length+' paga'});
+  l.history.push(_comForma({date:today(),type:'pagamento_final',value:p.currentAmount,note:'Parcela '+p.n+'/'+l.parcelas.length+' paga'},forma));
   syncParceledLoan(l);
   save(loanId);renderAll();
   showToast('✅ Parcela '+p.n+' paga ('+fmt(p.currentAmount)+')');
@@ -1843,20 +1878,21 @@ function renderParcelasList(loan){
         + din(p.currentAmount,14,p.paid?'var(--gr)':'var(--tx)')
         +(p.paid
           ?'<span style="color:var(--gr);display:flex">'+sv(I.check,18)+'</span>'
-          :'<button class="btn-mini" onclick="payParcela(\''+_js(loan.id)+'\',\''+_js(p.id)+'\')">Pagar</button>')
+          :'<button class="btn-mini" onclick="pedirParcela(\''+_js(loan.id)+'\',\''+_js(p.id)+'\')">Pagar</button>')
         +'</span></div>';
     }).join('');
 }
 var addValId=null;
 function openAddValue(id){
   var l=loans.find(function(x){return x.id===id;});if(!l)return;
-  addValId=id;
+  addValId=id;_formaSel='pix';
   modal('<div class="modal-header"><span class="modal-title">Adicionar valor</span><button class="modal-close" onclick="closeModal()">×</button></div>'
     +'<div style="background:var(--pn2);border:0.5px solid var(--ln);border-radius:9px;padding:10px 12px;margin-bottom:10px">'
     +'<div style="font-size:12px;font-weight:700">'+esc(l.name)+'</div>'
     +'<div style="font-size:11px;color:var(--dim);margin-top:2px">Saldo atual '+fmt(getBalance(l))+' · juros '+l.interest+'% · vence '+fmtDate(l.dueDate)+'</div></div>'
     +'<div class="field-row"><div class="field"><label>Valor a adicionar (R$)</label><input id="av-amount" class="inp" type="number" inputmode="decimal" placeholder="0,00" oninput="updateAddValPreview()"></div>'
     +'<div class="field"><label>Data</label><input id="av-date" class="inp" type="date" value="'+today()+'"></div></div>'
+    +_formaHtml('Como saiu','0 0 10px')
     +'<div id="av-preview"></div>'
     +'<div style="background:var(--acS);border:0.5px solid var(--ln2);border-radius:7px;padding:7px 10px;font-size:10px;color:var(--ac);margin-bottom:9px">O valor entra com a mesma data de vencimento e o juros incide sobre ele.</div>'
     +'<div class="modal-actions"><button class="btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn-primary" onclick="doAddValue(\''+id+'\')">Adicionar</button></div>');
@@ -1889,21 +1925,200 @@ function doAddValue(id){
     texto:'Sai '+fmt(amt)+' do seu bolso agora. Com o juro de '+l.interest+'%, o saldo passa de '
       +fmt(getBalance(l))+' para '+fmt(novoSaldo)+'.',
     ok:'Sim, emprestar'
-  },function(){_doAddValueExec(id,amt,date);});
+  },function(){_doAddValueExec(id,amt,date,_formaSel);});
 }
-function _doAddValueExec(id,amt,date){
+function _doAddValueExec(id,amt,date,forma){
   var l=loans.find(function(x){return x.id===id;});if(!l)return;
   var add=parseFloat((amt*(1+l.interest/100)).toFixed(2));
   l.principal=parseFloat(((l.principal!=null?l.principal:loanPrincipal(l))+amt).toFixed(2));
   l.originalAmount=parseFloat(((l.originalAmount||0)+amt).toFixed(2));
   l.currentAmount=parseFloat(((l.currentAmount||0)+add).toFixed(2));
   l.history=l.history||[];
-  l.history.push({date:date,type:'emprestimo',value:amt,rate:l.interest,note:'Valor adicional +'+fmt(amt)+' (juros '+l.interest+'%)'});
+  l.history.push(_comForma({date:date,type:'emprestimo',value:amt,rate:l.interest,note:'Valor adicional +'+fmt(amt)+' (juros '+l.interest+'%)'},forma));
   save(id);renderAll();closeModal();
   showToast('✅ +'+fmt(amt)+' adicionado para '+l.name);
 }
 function setParcelas(v,btn){formData.parcelas=v;var p=btn.parentNode;if(p)p.querySelectorAll('.seg-btn').forEach(function(b){b.classList.remove('active');});btn.classList.add('active');updatePreview();}
 
+// ============================================================
+// 12/11/2026 — FORMA (PIX ou dinheiro) E DATA DO LANÇAMENTO
+// ============================================================
+// A forma vai DENTRO do próprio lançamento (payments/history são JSON): não há
+// coluna nova no banco. Lançamento antigo não tem o campo e aparece como
+// "não informado" — nunca é adivinhado.
+var FORMAS={pix:'PIX',dinheiro:'Dinheiro'};
+var _formaSel='pix';                    // PIX vem marcado (decisão do dono)
+function _formaOk(f){return (f==='pix'||f==='dinheiro')?f:'';}
+function _formaRot(f){return FORMAS[f]||'';}
+function setForma(f,btn){
+  _formaSel=_formaOk(f)||'pix';
+  var p=btn&&btn.parentNode;
+  if(p&&p.querySelectorAll)p.querySelectorAll('.seg-btn').forEach(function(b){
+    var on=(b===btn);
+    b.classList[on?'add':'remove']('active');
+    b.setAttribute('aria-pressed',on?'true':'false');
+  });
+}
+function _formaHtml(rot,margem){
+  return '<div style="margin:'+(margem||'10px 14px 0')+'"><span class="rot">'+rot+'</span><div class="seg">'
+    +['pix','dinheiro'].map(function(f){
+      return '<button type="button" class="seg-btn'+(_formaSel===f?' active':'')+'" aria-pressed="'
+        +(_formaSel===f?'true':'false')+'" onclick="setForma(\''+f+'\',this)">'+FORMAS[f]+'</button>';
+    }).join('')+'</div></div>';
+}
+function _comForma(o,f){f=_formaOk(f);if(f)o.forma=f;return o;}
+// Pagamento do período indo para o histórico (renovar, quitar): leva a forma junto.
+function _pagParaHist(p){
+  return _comForma({date:p.date,type:'pagamento_parcial',value:p.value,note:p.note||'',
+    vencimento:p.vencimento||''},p.forma);
+}
+// DATA DO PAGAMENTO. Vale do dia SEGUINTE ao último lançamento que mexe no
+// juro (empréstimo, valor adicional, rolagem, desconto, ajuste) até hoje.
+// Por quê: o razão anda em ordem de data. Um pagamento datado ANTES de um
+// desses lançamentos seria dividido entre juro e abatimento de um jeito
+// diferente do que a tela mostrou na hora de confirmar. No mesmo dia também
+// não: no mesmo dia o razão põe o pagamento ANTES da rolagem.
+// Se o último lançamento é de hoje, vale hoje (não há outro dia possível).
+function _dataPagMin(loan){
+  var h=today(),u='';
+  ((loan&&loan.history)||[]).forEach(function(e){
+    if(!e||!e.date)return;
+    var t=e.type||'';
+    if(t==='emprestimo'||t==='empréstimo'||t==='renovacao'||t==='desconto'||t==='ajuste'){
+      if(e.date>u)u=e.date;
+    }
+  });
+  if(!u)u=(loan&&loan.startDate)||'';
+  if(!u||u>=h)return h;
+  var m=addDays(u,1);
+  return m>h?h:m;
+}
+// Na QUITAÇÃO a data também não pode ser anterior ao último pagamento do
+// período, senão a linha "quitação" apareceria antes deles no extrato.
+function _dataQuitMin(loan){
+  var m=_dataPagMin(loan);
+  ((loan&&loan.payments)||[]).forEach(function(p){if(p&&p.date&&p.date>m)m=p.date;});
+  var h=today();
+  return m>h?h:m;
+}
+function _dataPagOk(loan,d){
+  var h=today();
+  if(!d||!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>h)return h;
+  var m=_dataPagMin(loan);
+  return d<m?m:d;
+}
+// Juro cobrado no período corrente: o da última rolagem (ou do empréstimo, se
+// nunca rolou) mais o de valores adicionados depois, menos juro perdoado.
+function _juroDoPeriodo(l){
+  var ls=ledger(l).linhas,ini=0,i,soma=0;
+  for(i=ls.length-1;i>=0;i--){if(ls[i].tipo==='renovacao'){ini=i;break;}}
+  for(i=ini;i<ls.length;i++){
+    var t=ls[i].tipo;
+    if(t==='renovacao'||t==='emprestimo'||t==='empréstimo'||t==='desconto')
+      soma=_r2(soma+(ls[i].juroCobrado||0));
+  }
+  return Math.max(0,soma);
+}
+function _ehPagLinha(li){return !!(li&&li.tipo&&li.tipo.indexOf('pagamento')>=0);}
+function _pagSub(li){
+  if(li.parteCapital>0.004)
+    return (li.parteJuros>0.004?fmt(li.parteJuros)+' de juro · ':'')+fmt(li.parteCapital)+' abateu a dívida';
+  return 'só juro · não abateu a dívida';
+}
+// Uma linha de pagamento: data (e forma) à esquerda, valor à direita.
+function _pagLinhaHtml(li){
+  return '<div class="kv" style="align-items:center"><span style="min-width:0">'
+    +'<span style="display:block;font-size:13.5px;font-weight:600">'+fmtDate(li.data)
+      +(li.forma?' · '+_formaRot(li.forma):'')+'</span>'
+    +'<span style="display:block;font-size:11.5px;color:var(--gr)">'+_pagSub(li)+'</span></span>'
+    +din(li.valor,14,'var(--gr)')+'</div>';
+}
+// Os três números do empréstimo aberto e os três do que já entrou.
+function _fichaNumerosHtml(l){
+  var g=ledger(l),bal=getBalance(l),parc=!!(l.parcelas&&l.parcelas.length),pago=getPaidPeriod(l);
+  var meio=parc
+    ?tile('Combinado',din(_r2(l.parcelas.reduce(function(s,p){return s+(p.currentAmount||0);},0)),12))
+    :tile('Juro do mês',din(_juroDoPeriodo(l),12,'var(--am)'));
+  return '<div class="tiles tres" style="margin:12px 0 0">'
+      +tile('Emprestei',din(g.capitalEmprestado,12))+meio
+      +tile((pago>0||parc)?'Falta pagar':'Vai me pagar',din(bal,12,'var(--ac)'))+'</div>'
+    +'<div class="tiles tres" style="margin:8px 0 0">'
+      +tile('Já me pagou',din(g.recebidoTotal,12,'var(--gr)'))
+      +tile('Só de juros',din(g.jurosRecebido,12,'var(--ac)'))
+      +tile('Abateu',din(g.capitalAbatido,12))+'</div>';
+}
+// Juro que está dentro do que o cliente deve hoje, num empréstimo em aberto.
+// Não parcelado: o juro cobrado no período. Parcelado: o que as parcelas em
+// aberto somam além do capital que ainda não voltou.
+function _juroEmAberto(l){
+  if(l.parcelas&&l.parcelas.length){
+    var g=ledger(l);
+    return Math.max(0,_r2(getBalance(l)-Math.max(0,g.capitalEmprestado-g.capitalAbatido)));
+  }
+  return _juroDoPeriodo(l);
+}
+function _fichaTopoNumerosHtml(ativos,totalCli){
+  var emp=0,jur=0,falta=false;
+  ativos.forEach(function(l){
+    if(getPaidPeriod(l)>0||(l.parcelas&&l.parcelas.length))falta=true;
+    emp=_r2(emp+ledger(l).capitalEmprestado);
+    jur=_r2(jur+_juroEmAberto(l));
+  });
+  return '<div class="tiles tres" style="margin:12px 0 0">'
+    +tile('Emprestei',din(emp,12))
+    +tile('Juro',din(jur,12,'var(--am)'))
+    +tile(falta?'Falta pagar':'Vai me pagar',din(totalCli,12,'var(--ac)'))+'</div>';
+}
+// Tudo que o cliente já pagou, de todos os empréstimos dele, mais novo em cima.
+function _pagamentosClienteHtml(key){
+  var todos=[];
+  allRecords().forEach(function(l){
+    if(!l||clientKey(l.name)!==key)return;
+    ledger(l).linhas.forEach(function(li){if(_ehPagLinha(li)&&!li.estornado)todos.push(li);});
+  });
+  todos.sort(function(a,b){return a.data<b.data?1:a.data>b.data?-1:0;});
+  var h='<div class="sec"><span class="sec-t">Tudo que ele pagou</span>'
+    +(todos.length?'<span class="sec-t">'+todos.length+'</span>':'')+'</div>';
+  if(!todos.length)
+    return h+'<div class="bloco"><div style="padding:14px;font-size:12.5px;color:var(--dim)">'
+      +'Nenhum pagamento registrado ainda.</div></div>';
+  var LIM=30;
+  return h+'<div class="bloco">'+todos.slice(0,LIM).map(_pagLinhaHtml).join('')+'</div>'
+    +(todos.length>LIM?'<div style="font-size:11px;color:var(--dim2);padding:6px 16px 0">Mostrando os '
+      +LIM+' mais recentes — o resto está no histórico de cada empréstimo.</div>':'');
+}
+// Dinheiro que passou por PIX / dinheiro no período [de, ate], fim INCLUSIVO.
+// Entrada = pagamento recebido (estornado não conta). Saída = dinheiro emprestado.
+function _movPorForma(de,ate){
+  var r={pixIn:0,pixOut:0,dinIn:0,dinOut:0,nfIn:0,nfOut:0};
+  allRecords().forEach(function(l){
+    ledger(l).linhas.forEach(function(li){
+      var pag=_ehPagLinha(li),emp=(li.tipo==='emprestimo'||li.tipo==='empréstimo');
+      if((!pag&&!emp)||(pag&&li.estornado))return;
+      if((de||ate)&&!inRange(li.data,de,ate))return;
+      var k=(li.forma==='pix'?'pix':li.forma==='dinheiro'?'din':'nf')+(pag?'In':'Out');
+      r[k]=_r2(r[k]+li.valor);
+    });
+  });
+  return r;
+}
+function _trioItem(rot,valHtml){
+  return '<div class="trio-i"><span class="trio-l">'+rot+'</span><span class="trio-v">'+valHtml+'</span></div>';
+}
+function _blocoFormaHtml(de,ate){
+  var m=_movPorForma(de,ate);
+  var h='<div class="sec"><span class="sec-t">Movimentado por PIX</span>'
+    +'<span class="sec-t">'+esc(_rRotuloPeriodo())+'</span></div>'
+    +'<div class="trio" id="bloco-pix">'
+    +_trioItem('Entrou por PIX',din(m.pixIn,12,'var(--gr)'))
+    +_trioItem('Saiu por PIX',din(m.pixOut,12))
+    +_trioItem('Total por PIX',din(_r2(m.pixIn+m.pixOut),12,'var(--ac)'))+'</div>'
+    +'<div style="padding:8px 16px 0;font-size:11.5px;color:var(--dim2);line-height:1.5">'
+    +'Em dinheiro: entrou '+fmt(m.dinIn)+' · saiu '+fmt(m.dinOut)+'.';
+  if(m.nfIn>0.004||m.nfOut>0.004)
+    h+=' Sem forma marcada (lançamentos antigos): entrou '+fmt(m.nfIn)+' · saiu '+fmt(m.nfOut)+'.';
+  return h+'</div>';
+}
 function getPaidPeriod(loan){return(loan.payments||[]).reduce(function(s,p){return s+(p.value||0);},0);}
 // Total recebido do cliente ao longo de toda a vida do emprestimo (historico +
 // periodo atual), ja descontados os estornos. Sai do ledger.
@@ -2000,7 +2215,7 @@ function _ledgerCalc(loan){
     eventos.push({date:h.date||'',type:h.type||'',value:parseFloat(h.value)||0,
       note:h.note||h.description||'',rate:h.rate,atual:false,
       // capital: usado só pelo ramo 'ajuste' — é a diferença SEM o juro (ver C3).
-      capital:h.capital,
+      capital:h.capital,forma:h.forma,
       pagamentoOriginal:h.pagamentoOriginal});
     // ESTORNO — leia com atenção, aqui mora uma armadilha.
     // estornoPagamento() APAGA o pagamento de loan.payments e grava só o rastro.
@@ -2018,7 +2233,7 @@ function _ledgerCalc(loan){
       var po=h.pagamentoOriginal;
       var pd=po.date||h.date||'';
       eventos.push({date:pd,type:'pagamento_parcial',
-        value:parseFloat(po.value)||0,note:po.note||'',rate:null,atual:false,estornado:true,
+        value:parseFloat(po.value)||0,note:po.note||'',rate:null,atual:false,estornado:true,forma:po.forma,
         // Quando o pagamento e o estorno caem no MESMO dia (o caso normal: o
         // dono percebe o erro na hora), o pagamento tem que vir antes do seu
         // próprio estorno — senão o extrato mostra um saldo que nunca existiu.
@@ -2028,7 +2243,7 @@ function _ledgerCalc(loan){
   (loan.payments||[]).forEach(function(p){
     if(!p)return;
     eventos.push({date:p.date||'',type:'pagamento_parcial',value:parseFloat(p.value)||0,
-      note:p.note||'',rate:null,atual:true});
+      note:p.note||'',rate:null,atual:true,forma:p.forma});
   });
   // 2) ordenar por data e, no mesmo dia, pela ordem real dos fatos (estável).
   //    A chave de ordem sai uma vez por evento — dentro do comparador ela seria
@@ -2049,7 +2264,7 @@ function _ledgerCalc(loan){
     var r=_ledgerRate(loan,e),t=e.type||'',V=R(e.value);
     var linha={data:e.date,tipo:t,rotulo:'',valor:V,sinal:'',parteJuros:0,parteCapital:0,
       juroCobrado:0,saldoDepois:0,nota:e.note,atual:!!e.atual,periodo:periodo,
-      estornado:!!e.estornado};
+      estornado:!!e.estornado,forma:_formaOk(e.forma)};
     if(t==='emprestimo'||t==='empréstimo'){
       var jn=R(V*r);
       capitalEmprestado=R(capitalEmprestado+V);
@@ -2072,7 +2287,9 @@ function _ledgerCalc(loan){
       capitalAbatido=R(capitalAbatido+(V-j));
       recebidoTotal=R(recebidoTotal+V);
       saldo=R(saldo-V);
-      linha.rotulo=(t==='pagamento_final'||t==='pagamento_total')?'Recebi (quitação)':'Recebi';
+      // 12/11/2026 — parcela paga não é quitação da dívida: rótulo próprio.
+      linha.rotulo=/^Parcela \d/.test(e.note||'')?'Recebi (parcela)'
+        :(t==='pagamento_final'||t==='pagamento_total')?'Recebi (quitação)':'Recebi';
       linha.sinal='+';linha.parteJuros=j;linha.parteCapital=R(V-j);
     }else if(t==='desconto'){
       // Concessão: abate primeiro o juro pendente, o resto reduz o saldo.
@@ -2600,7 +2817,7 @@ function abrirCliente(key,de){
   goScreen('cliente');
 }
 function abrirReceber(id){
-  receberId=id;
+  receberId=id;_formaSel='pix';
   var l=loans.find(function(x){return x.id===id;});
   if(l&&!clienteAtual)clienteAtual=clientKey(l.name);
   goScreen('receber');
@@ -3564,7 +3781,10 @@ function fichaCorpo(key,op){
     html+='<div class="bloco" style="margin-top:12px;padding:14px 15px">'
       +'<span class="rot">Deve no total</span>'
       +'<div style="margin:4px 0 2px">'+din(totalCli,30)+'</div>'
-      +'<div style="font-size:12.5px;color:var(--dim)">'+esc(subTotal)+'</div></div>';
+      +'<div style="font-size:12.5px;color:var(--dim)">'+esc(subTotal)+'</div>'
+      // 12/11/2026 — o dono abria a ficha e só via o valor final. Agora vê, sem
+      // tocar em nada: quanto emprestou, quanto é juro e quanto vai receber.
+      +_fichaTopoNumerosHtml(ativos,totalCli)+'</div>';
   }else{
     html+='<div class="bloco" style="margin-top:12px"><div style="padding:18px;text-align:center">'
       +'<span style="color:var(--gr);display:flex;justify-content:center;margin-bottom:6px">'+sv(I.check,26)+'</span>'
@@ -3606,6 +3826,7 @@ function fichaCorpo(key,op){
       soJuros=_r2(soJuros+g2.jurosRecebido);
     });
     html+=_resumoBox(emprestei,jaPagou,soJuros)+_blocoPerfil(key);
+    html+=_pagamentosClienteHtml(key);
 
     html+='<div class="sec"><span class="sec-t">Já quitou</span>'
       +(quitados.length?'<span class="sec-t">'+quitados.length+'</span>':'')+'</div>';
@@ -3665,7 +3886,9 @@ function _fichaEmprestimoHtml(l,temBorda){
     // "vence 25/09 · vence em 3d" dizia "vence" duas vezes e estourava a
     // largura no celular estreito e no painel do computador. Só a data aqui.
     +'<span class="emp-linha-t">'+_dm(l.dueDate)
-      +' · <span style="color:'+corSit(sit)+';font-weight:600">'+esc(quando)+'</span></span>'
+      +' · <span style="color:'+corSit(sit)+';font-weight:600">'+esc(quando)+'</span>'
+      +'<span style="display:block;font-size:11.5px;color:var(--dim2)">emprestei '
+      +fmt(ledger(l).capitalEmprestado)+'</span></span>'
     + din(bal,14,aberto?'var(--ac)':'var(--tx)')
     +'<span style="color:var(--dim2);font-size:11px;margin-left:8px">'+(aberto?'▴':'▾')+'</span>'
     +'</button>';
@@ -3692,6 +3915,9 @@ function _fichaEmprestimoAbertoHtml(l,temBorda){
       +'<div style="font-size:11.5px;color:var(--gr);margin-top:5px;font-weight:600">'
       +fmt(pagoPer)+' já pago neste período</div>';
   }
+
+  // 12/11/2026 — quanto emprestei, o juro e quanto ele vai me pagar, à vista.
+  h+=_fichaNumerosHtml(l);
 
   // Sugestão de rolar o mês, quando é o passo natural. Sem cartão dentro de
   // cartão: é um parágrafo com a barra dourada na lateral.
@@ -3735,8 +3961,18 @@ function _fichaEmprestimoAbertoHtml(l,temBorda){
       +' onclick="verExtrato(\''+_js(l.id)+'\')"'
       +(_histOn?' style="border-color:var(--ac);color:var(--ac)"':'')+'>'
       +sv(I.doc,18)+'Histórico</button>'
-    +'</div>'
-    +'<div class="btn-fila" style="margin-top:8px">'
+    +'</div>';
+  // Os últimos pagamentos já aparecem, sem precisar abrir o histórico.
+  if(!_histOn){
+    var _ult=ledger(l).linhas.filter(function(li){return _ehPagLinha(li)&&!li.estornado;}).slice(-3).reverse();
+    if(_ult.length){
+      h+='<div style="font-size:10.5px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;'
+        +'color:var(--dim2);margin:14px 0 6px">Últimos pagamentos</div>'
+        +'<div style="background:var(--pn);border:1px solid var(--ln);border-radius:12px;overflow:hidden">'
+        +_ult.map(_pagLinhaHtml).join('')+'</div>';
+    }
+  }
+  h+='<div class="btn-fila" style="margin-top:8px">'
     +'<button class="btn btn-gh" onclick="openEdit(\''+_js(l.id)+'\')">'+sv(I.edit,17)+'Editar</button>'
     +'<button class="btn btn-gh" onclick="openAddValue(\''+_js(l.id)+'\')">'+sv(I.plus,17)+'Adicionar valor</button>'
     +'<button class="btn btn-gh fixo" style="color:var(--rd)" aria-label="Excluir empréstimo"'
@@ -3795,6 +4031,7 @@ function verEmprestimo(id){
   renderAll();
 }
 function verExtrato(id){
+  extratoSoPag=false;          // cada histórico abre mostrando tudo
   fichaExtratoId=(fichaExtratoId===id)?null:id;
   renderAll();
 }
@@ -3821,26 +4058,47 @@ function _blocoPerfil(key){
 // ============================================================
 // EXTRATO — uma linha por evento do razão, com o saldo ao lado
 // ============================================================
-function extratoHtml(loan){
+var extratoSoPag=false;       // filtro "Só pagamentos" do extrato
+function setExtratoFiltro(v){extratoSoPag=!!v;renderAll();}
+// 12/11/2026 — do mais NOVO para o mais antigo; um pagamento por linha, com a
+// data (e a forma); a rolagem do mês e os marcos sem dinheiro viram faixa fina.
+// As contas são as mesmas do razão: aqui só mudou a ordem e o desenho.
+function extratoHtml(loan,semFiltro){
   var lg=ledger(loan);
-  var periodoAtual=null;
-  var linhas=lg.linhas.map(function(li){
-    var sep='';
-    if(li.periodo!==periodoAtual){
-      periodoAtual=li.periodo;
-      sep='<div style="display:flex;align-items:center;gap:8px;padding:10px 14px 4px;background:var(--pn)">'
-        +'<span style="height:1px;flex:1;background:var(--ln)"></span>'
-        +'<span style="font-size:9px;font-weight:700;color:var(--dim2);letter-spacing:.13em">PERÍODO '+li.periodo+'</span>'
-        +'<span style="height:1px;flex:1;background:var(--ln)"></span></div>';
+  var soPag=!semFiltro&&extratoSoPag;
+  var nPag=lg.linhas.filter(function(li){return _ehPagLinha(li)&&!li.estornado;}).length;
+  var topo=semFiltro?'':'<div class="chips" style="padding:10px 14px 8px;background:var(--pn)">'
+    +'<button class="chip" aria-pressed="'+(!soPag)+'" onclick="setExtratoFiltro(false)">Tudo · '+lg.linhas.length+'</button>'
+    +'<button class="chip" aria-pressed="'+(!!soPag)+'" onclick="setExtratoFiltro(true)">Só pagamentos · '+nPag+'</button></div>';
+  var linhas=lg.linhas.slice().reverse().map(function(li){
+    var pag=_ehPagLinha(li);
+    if(soPag&&(!pag||li.estornado))return '';
+    var nota=li.nota||'';
+    // faixa fina: rolagem do mês, juro congelado/voltou, lançamento sem dinheiro
+    if(li.tipo==='renovacao'){
+      var pre='',mp=/^Parcela (\d+)/.exec(nota);
+      if(mp)pre='Parcela '+mp[1]+' · ';
+      var extra=/^(Renovado\.|Parcela \d+: juros|Juros de inadimpl)/.test(nota)?'':nota;
+      return '<div class="fita">'+fmtDate(li.data)+' · '+pre+esc(li.rotulo)
+        +' · juro '+fmt(li.juroCobrado)+' · saldo '+fmt(li.saldoDepois)
+        +(extra?'<br>'+esc(extra):'')+'</div>';
+    }
+    if(!li.sinal&&!(li.tipo==='ajuste'&&li.valor>0.004)){
+      return '<div class="fita">'+fmtDate(li.data)+' · '+esc(li.rotulo)
+        +(nota?' · '+esc(nota):'')+'</div>';
     }
     var cor=li.sinal==='+'?'var(--gr)':li.sinal==='-'?'var(--rd)':'var(--dim2)';
     var rot=esc(li.rotulo);
-    if(li.tipo==='renovacao'||li.tipo==='emprestimo'||li.tipo==='empréstimo')
+    if(li.tipo==='emprestimo'||li.tipo==='empréstimo'){
       rot+=' <span style="color:var(--am);font-weight:600">· juro '+fmt(li.juroCobrado)+'</span>';
+      // a nota automática repete o que a linha já diz
+      nota=/^Valor adicional/.test(nota)?'valor adicional':(/^Empréstimo de /.test(nota)?'':nota);
+    }
+    if(pag)nota=nota.replace(/( · )?Dívida quitada! Pagamento de .*$/,'');
     if(li.atual)rot+=' <span style="font-size:10px;color:var(--am);font-weight:700">(mês atual)</span>';
     if(li.estornado)rot+=' <span style="font-size:10px;color:var(--rd);font-weight:700">(estornado)</span>';
     var sub='';
-    if(li.tipo&&li.tipo.indexOf('pagamento')>=0){
+    if(pag){
       sub=(li.parteCapital>0.004)
         ?fmt(li.parteJuros)+' de juro · '+fmt(li.parteCapital)+' abateu a dívida'
         :fmt(li.parteJuros)+' de juro · não abateu a dívida';
@@ -3849,10 +4107,11 @@ function extratoHtml(loan){
     }else if(li.tipo==='desconto'&&li.juroCobrado<-0.004){
       sub='perdoou '+fmt(-li.juroCobrado)+' de juro pendente';
     }
-    return sep+'<div class="ext">'
+    return '<div class="ext">'
       +'<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px">'
       +'<div style="min-width:0"><div class="ext-t">'+rot+'</div>'
-      +'<div class="ext-d">'+fmtDate(li.data)+(li.nota?' · '+esc(li.nota):'')+'</div></div>'
+      +'<div class="ext-d">'+fmtDate(li.data)+(li.forma?' · '+_formaRot(li.forma):'')
+        +(nota?' · '+esc(nota):'')+'</div></div>'
       +'<div style="text-align:right;flex:none">'
         +(li.sinal
           ?'<div>'+din(li.valor,14,cor)+'</div>'
@@ -3862,9 +4121,10 @@ function extratoHtml(loan){
       +(sub?'<div class="ext-sub">'+sub+'</div>':'')
       +'</div>';
   }).join('');
-  if(!linhas)linhas='<div class="ext" style="color:var(--dim2);font-size:12.5px">Nenhuma movimentação registrada.</div>';
+  if(!linhas)linhas='<div class="ext" style="color:var(--dim2);font-size:12.5px">'
+    +(soPag?'Nenhum pagamento registrado.':'Nenhuma movimentação registrada.')+'</div>';
   // Rodapé com os totais do razão
-  return linhas
+  return topo+linhas
     +'<div style="padding:11px 14px;background:var(--pn2);font-size:12px;color:var(--dim);line-height:1.7">'
     +'<b style="color:var(--tx)">Emprestei</b> '+fmt(lg.capitalEmprestado)
     +' · <b style="color:var(--tx)">Recebi</b> '+fmt(lg.recebidoTotal)
@@ -3890,13 +4150,19 @@ function renderReceber(){
   var jp=_r2(ledger(loan).jurosPendente);
   var pagoPer=getPaidPeriod(loan);
   var totalDesc=loanDescontos(loan);
-  var html='<div style="padding:14px 14px 0">'
-    +'<div class="arch" style="font-size:22px;font-weight:800">Receber</div>'
-    +'<div style="font-size:13.5px;color:var(--dim)">'+esc(loan.name)+' · saldo '+fmt(bal)+'</div>'
-    +'</div>';
+  var hoje=today();
+  // O título "Receber" já está no cabeçalho: aqui fica só de quem e quanto.
+  var html='<div style="padding:12px 16px 0;font-size:13.5px;color:var(--dim)">'
+    +esc(loan.name)+' · saldo '+fmt(bal)+'</div>';
+
+  // ---- aviso: vencido e ainda não renovado (decisão do dono, 12/11/2026) ----
+  if(!parcelado&&daysUntil(loan.dueDate)<0){
+    html+='<div class="aviso-venc"><b>Venceu em '+fmtDate(loan.dueDate)+' e não foi renovado.</b> '
+      +'O juro do mês novo só entra quando você tocar em Renovar.</div>';
+  }
 
   // ---- o valor domina a tela ----
-  html+='<div style="margin:14px 14px 0;background:var(--pn);border:1px solid var(--ac);'
+  html+='<div style="margin:12px 14px 0;background:var(--pn);border:1px solid var(--ac);'
     +'border-radius:14px;padding:13px 15px 15px">'
     +'<label class="rot" for="pay-input">Valor recebido</label>'
     +'<div style="display:flex;align-items:baseline;gap:8px">'
@@ -3908,13 +4174,21 @@ function renderReceber(){
     +'</div>';
 
   // ---- atalhos com o valor já calculado ----
-  var meio=_r2(bal/2);
+  // Dois por linha: com três, um valor grande (R$ 12.500,00) vazava do botão em 320px.
   html+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 14px 0">'
-    + atalho('Tudo',bal,loan.id)
     + (jp>0?atalho('Só o juro',jp,loan.id):atalho('Só o juro',0,loan.id,'juro pago'))
-    + '<button class="seg-btn" style="min-height:48px;font-size:14px" onclick="focarValor()">Parcial</button>'
-    + '<button class="seg-btn" style="min-height:48px;font-size:14px" onclick="focarDesconto()">Com desconto</button>'
+    + atalho('Tudo',bal,loan.id)
+    + '<button class="seg-btn atalho" style="grid-column:1 / -1;min-height:44px;font-size:13.5px" onclick="focarDesconto()">Com desconto</button>'
     +'</div>';
+
+  // ---- quando entrou e por onde ----
+  html+='<div class="dupla" style="margin:10px 14px 0">'
+    +'<div><label class="rot" for="pay-date">Data do pagamento</label>'
+      +'<input id="pay-date" class="inp" type="date" value="'+hoje+'" min="'+_dataPagMin(loan)+'" max="'+hoje+'"></div>'
+    +'<div><label class="rot" for="pay-note">Observação</label>'
+      +'<input id="pay-note" class="inp" type="text" placeholder="opcional"></div>'
+    +'</div>'
+    +_formaHtml('Como entrou');
 
   // ---- a conta antes de confirmar ----
   html+='<div class="sec"><span class="sec-t">O que este valor faz</span></div>'
@@ -3922,23 +4196,13 @@ function renderReceber(){
     +'<div id="pay-split" style="font-size:11.5px;color:var(--dim);padding:8px 16px 0;line-height:1.45">'
     + esc(_juroDoMesHtml(loan))+'</div>';
 
-  // ---- observação e confirmação ----
-  html+='<div style="margin:12px 14px 0">'
-    +'<label class="rot" for="pay-note">Observação (opcional)</label>'
-    +'<input id="pay-note" class="inp" type="text" placeholder="PIX, dinheiro, quem entregou…">'
-    +'<button id="btn-conf-pay" class="btn btn-ac" style="margin-top:10px" disabled'
-      +' onclick="doPartialModal(\''+_js(loan.id)+'\')">Registrar pagamento</button>'
-    +'<button class="btn btn-gh" style="margin-top:8px"'
-      +' onclick="doPayment(\''+_js(loan.id)+'\','+bal+',\'\')">Quitar tudo — '+fmt(bal)+'</button>'
-    +'<button class="btn-txt" style="width:100%;margin-top:4px" onclick="voltar()">Cancelar</button>'
-    +'</div>';
-
   // ---- o que já foi pago neste período (com estorno) ----
   if((loan.payments||[]).length){
     html+='<div class="sec"><span class="sec-t">Pagamentos deste período</span>'
       +'<span style="font-size:11.5px;color:var(--gr);font-weight:600">'+fmt(pagoPer)+'</span></div>'
       +'<div class="bloco">'+(loan.payments||[]).map(function(p,i){
         return '<div class="kv"><span class="kv-l">'+fmtDate(p.date)
+          +(_formaRot(p.forma)?' · '+_formaRot(p.forma):'')
           +(p.note?' · '+esc(p.note):'')+'</span>'
           +'<span style="display:flex;align-items:center;gap:8px">'
           +din(p.value,14,'var(--gr)')
@@ -3948,26 +4212,6 @@ function renderReceber(){
       }).join('')+'</div>'
       +'<div style="font-size:11px;color:var(--dim2);padding:6px 16px 0;line-height:1.45">'
       +'O estorno desfaz um lançamento feito por engano: o saldo volta a subir e fica registrado no extrato.</div>';
-  }
-
-  // ---- períodos já fechados (só leitura) ----
-  var passados=(loan.history||[]).filter(function(h){
-    return h.type&&(h.type.indexOf('pagamento')>=0||h.type==='desconto'||h.type==='estorno');
-  });
-  if(passados.length){
-    html+='<div class="sec"><span class="sec-t">Períodos já fechados</span></div>'
-      +'<div class="bloco">'+passados.slice(-8).map(function(h){
-        var mm=_histLabel(h.type);
-        return '<div class="kv"><span class="kv-l">'+fmtDate(h.date)+' · '+esc(mm.label)+'</span>'
-          // C5 — a cor do valor sai de mm.valCor, que _histLabel ja define tipo a
-          // tipo. Antes saia do SINAL ("+" = verde, qualquer outra coisa = vermelho):
-          // com a renovacao passando a nao ter sinal, ela apareceria em vermelho,
-          // como se fosse prejuizo. E o desconto (verde no _histLabel) ja aparecia
-          // vermelho por esse mesmo motivo.
-          +din(h.value,13.5,mm.valCor)+'</div>';
-      }).join('')+'</div>'
-      +(passados.length>8?'<div style="font-size:11px;color:var(--dim2);padding:6px 16px 0">'
-        +'Mostrando os 8 mais recentes — o extrato completo está na ficha.</div>':'');
   }
 
   // ---- desconto negociado ----
@@ -3992,9 +4236,11 @@ function renderReceber(){
       +sv(I.tag,17)+'Aplicar desconto</button>'
       +'</div></div>';
   }
-  box.innerHTML=html+'<div style="height:12px"></div>';
-  // NÃO abrir o teclado sozinho: ele cobria os atalhos ao entrar na tela e
-  // voltava a subir depois de registrar. Quem abre o teclado é o botão "Parcial".
+  // ---- o botão de registrar fica PRESO no rodapé: nunca é preciso rolar ----
+  html+='<div class="rodape-fixo"><button id="btn-conf-pay" class="btn btn-ac" disabled style="opacity:.45"'
+    +' onclick="doPartialModal(\''+_js(loan.id)+'\')">Registrar pagamento</button></div>';
+  box.innerHTML=html;
+  // NÃO abrir o teclado sozinho: ele cobria os atalhos ao entrar na tela.
 }
 function atalho(rot,v,id,vazio){
   if(v<=0.009){
@@ -4175,6 +4421,7 @@ function tabelaDesk(){
 }
 
 function openForm(pre){
+  _formaSel='pix';
   formData=Object.assign({name:'',phone:'',address:'',amount:'',interest:CONFIG.TAXA_PADRAO,startDate:today(),note:'',docRG:'',docResidencia:'',parcelas:'1'},pre||{});
   // Cliente conhecido abre com a taxa DELE, não com o padrão 30%. Só quando quem
   // chamou não impôs uma taxa (o "+ Novo empréstimo para X" não impõe).
@@ -4431,6 +4678,7 @@ function renderForm(){
         return '<button class="seg-btn'+(String(formData.parcelas||'1')===v?' active':'')+'"'
           +' onclick="setParcelas(\''+v+'\',this)">'+v+'x</button>';}).join('')
       +'</div></div>'
+    +_formaHtml('Como saiu','0 0 12px')
     +'<div id="form-preview">'+_previaEmprestimo()+'</div>'
     +'<div class="field"><label>Documentos</label>'
       +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'
@@ -4635,7 +4883,7 @@ function _addLoanExec(){
     docRG:'',docResidencia:'',
     // rate: a taxa fica congelada no lancamento — mudar o juro do cliente depois
     // nao pode reescrever o lucro de meses ja fechados.
-    history:[{date:start,type:'emprestimo',value:amt,rate:parseFloat(formData.interest),note:'Empréstimo de '+fmt(amt)+' · Juros '+formData.interest+'%'+(nParc>1?' · '+nParc+'x':'')}]
+    history:[_comForma({date:start,type:'emprestimo',value:amt,rate:parseFloat(formData.interest),note:'Empréstimo de '+fmt(amt)+' · Juros '+formData.interest+'%'+(nParc>1?' · '+nParc+'x':'')},_formaSel)]
   };
   // Fotos vão para o IndexedDB; o loan guarda só a(s) chave(s).
   // Cada página vira uma chave própria e o campo é gravado por
@@ -4696,7 +4944,7 @@ function _estornoExec(id,idx){
   // history (nenhuma coluna nova). Sem ela o razão não teria como recriar o
   // pagamento no extrato nem fechar a conta — veja o comentário em _ledgerCalc.
   loan.history.push({type:'estorno',date:today(),value:p.value,
-    pagamentoOriginal:{date:p.date,value:p.value,note:p.note||''},
+    pagamentoOriginal:_comForma({date:p.date,value:p.value,note:p.note||''},p.forma),
     note:'Estorno do pagamento de '+fmt(p.value)+' lançado em '+fmtDate(p.date)+(p.note?' ('+p.note+')':'')});
   save(id);renderAll();               // save() ja marca o emprestimo como pendente de sincronizacao
   showToast('↩️ Estorno de '+fmt(p.value)+' registrado · saldo '+fmt(getBalance(loan)));
@@ -4734,7 +4982,8 @@ function _descontoExec(id,v,motivo){
 function updatePayBtn(val,id){
   var v=parseFloat(val)||0;
   var btn=document.getElementById('btn-conf-pay');
-  if(btn){btn.disabled=v<=0;btn.style.opacity=v<=0?'.45':'1';}
+  if(btn){btn.disabled=v<=0;btn.style.opacity=v<=0?'.45':'1';
+    btn.textContent=v>0?'Registrar '+fmt(v):'Registrar pagamento';}
   var loan=id?loans.find(function(l){return l.id===id;}):null;
   // Prévia ao vivo da divisão juro/abatimento — mesma conta que o razão fará.
   var bloco=document.getElementById('pay-div');
@@ -4749,8 +4998,15 @@ function doPartialModal(id){
   var note=(document.getElementById('pay-note')||{}).value||'';
   var v=parseFloat(el.value)||0;
   if(v<=0)return;
+  var _ln=loans.find(function(l){return l.id===id;});
+  var _dt=(document.getElementById('pay-date')||{}).value||today();
+  if(_ln){
+    var _min=(v>=getBalance(_ln)-0.01)?_dataQuitMin(_ln):_dataPagMin(_ln);
+    if(_dt>today()){showToast('A data não pode ser depois de hoje','error');return;}
+    if(_dt<_min){showToast('Data mais antiga que o último lançamento. Use a partir de '+fmtDate(_min),'error');return;}
+  }
   _fecharTeclado();          // o teclado do celular não pode ficar aberto depois de registrar
-  doPayment(id,v,note);
+  doPayment(id,v,note,{date:(document.getElementById('pay-date')||{}).value||'',forma:_formaSel});
 }
 // Tira o foco de qualquer campo: no celular é isso que faz o teclado descer.
 function _fecharTeclado(){
@@ -4775,7 +5031,7 @@ function focarValor(){
 // folha de confirmacao do proprio app, nunca no confirm() do navegador, que no
 // celular aparece como alerta de site); e, de qualquer jeito, grava no maximo o
 // saldo. A folga de 0,01 continua valendo para arredondamento de centavo.
-function doPayment(id,amount,note){
+function doPayment(id,amount,note,op){
   var loan=loans.find(function(l){return l.id===id;});if(!loan||amount<=0)return;
   var balance=getBalance(loan);
   amount=parseFloat(amount);
@@ -4786,31 +5042,39 @@ function doPayment(id,amount,note){
       texto:'Registrar só o saldo de '+fmt(balance)+'? O que passa disso não abate '
         +'nada e não entra no seu lucro.',
       ok:'Registrar '+fmt(balance)
-    },function(){_doPaymentExec(id,balance,note);});
+    },function(){_doPaymentExec(id,balance,note,op);});
     return;
   }
-  _doPaymentExec(id,amount,note);
+  _doPaymentExec(id,amount,note,op);
 }
-function _doPaymentExec(id,amount,note){
+// op (opcional): {date:'AAAA-MM-DD', forma:'pix'|'dinheiro'}. Sem op, vale hoje
+// e forma não informada — é assim que os caminhos antigos continuam chamando.
+function _doPaymentExec(id,amount,note,op){
   var loan=loans.find(function(l){return l.id===id;});if(!loan||amount<=0)return;
   var balance=getBalance(loan);
   amount=parseFloat(amount);
+  op=op||{};
+  var dt=_dataPagOk(loan,op.date), fm=_formaOk(op.forma);
   if(amount>=balance-0.01){
     // Final — quita
     // C11 — grava NO MAXIMO o saldo. Sem o Math.min, o excedente entrava como
     // dinheiro recebido e o razao nunca fechava com o cartao.
     var valorQuita=Math.min(amount,balance);
-    (loan.payments||[]).forEach(function(p){loan.history.push({date:p.date,type:'pagamento_parcial',value:p.value,note:p.note||'',vencimento:p.vencimento||''});});
-    loan.history.push({date:today(),type:'pagamento_final',value:valorQuita,vencimento:_vencAgora(loan),note:(note?note+' · ':'')+'Dívida quitada! Pagamento de '+fmt(valorQuita)});
+    (loan.payments||[]).forEach(function(p){loan.history.push(_pagParaHist(p));});
+    var _dq=_dataQuitMin(loan);if(dt<_dq)dt=_dq;
+    loan.history.push(_comForma({date:dt,type:'pagamento_final',value:valorQuita,vencimento:_vencAgora(loan),note:(note?note+' · ':'')+'Dívida quitada! Pagamento de '+fmt(valorQuita)},fm));
     loan.paid=true;loan.currentAmount=0;loan.payments=[];
     showToast('✅ Dívida de '+loan.name+' quitada!');
   }else{
     // Parcial — adiciona ao array de pagamentos do período
     loan.payments=loan.payments||[];
-    loan.payments.push({id:uid(),date:today(),value:amount,note:note||'',vencimento:_vencAgora(loan)});
+    loan.payments.push(_comForma({id:uid(),date:dt,value:amount,note:note||'',vencimento:_vencAgora(loan)},fm));
     showToast('💳 '+fmt(amount)+' registrado para '+loan.name);
   }
   save(id);renderAll();closeModal();
+  // 12/11/2026 — registrou, volta sozinho para a ficha. Ficar na tela Receber
+  // com o campo zerado parecia travamento.
+  if(currentScreen==='receber')goScreen(clienteAtual?'cliente':'clients');
 }
 
 // ============================================================
@@ -4890,7 +5154,7 @@ function _doRenewExec(id,desc,dmot){
   var balance=getBalance(loan);
   var newTotal=parseFloat((balance*(1+loan.interest/100)).toFixed(2));
   // Move pagamentos do período para histórico
-  (loan.payments||[]).forEach(function(p){loan.history.push({date:p.date,type:'pagamento_parcial',value:p.value,note:p.note||'',vencimento:p.vencimento||''});});
+  (loan.payments||[]).forEach(function(p){loan.history.push(_pagParaHist(p));});
   loan.history.push({date:today(),type:'renovacao',value:balance,rate:loan.interest,
     note:'Renovado. Saldo: '+fmt(balance)+'. Juros '+loan.interest+'%: '+fmt(balance*loan.interest/100)+'. Novo total: '+fmt(newTotal)});
   loan.currentAmount=newTotal;
@@ -5209,7 +5473,7 @@ function openHistory(id){
     + docHtml
     +'<div class="sec" style="margin:14px 0 8px;padding:0"><span class="sec-t">Movimentações</span>'
     +'<span style="font-size:11.5px;color:var(--dim2)">saldo em cada linha</span></div>'
-    +'<div class="bloco plano">'+extratoHtml(l)+'</div>'
+    +'<div class="bloco plano">'+extratoHtml(l,true)+'</div>'
     +(parceled?'<div style="font-size:11.5px;color:var(--dim2);margin-top:7px;line-height:1.5">'
       +'Empréstimo parcelado: o saldo que vale é o da lista de parcelas — no extrato o saldo de cada '
       +'linha é o total somado.</div>':'')
@@ -5499,7 +5763,7 @@ function _histPagamentosPeriodo(loan){
   if(!loan)return;
   loan.history=loan.history||[];
   (loan.payments||[]).forEach(function(p){
-    loan.history.push({date:p.date,type:'pagamento_parcial',value:p.value,note:p.note||'',vencimento:p.vencimento||''});
+    loan.history.push(_pagParaHist(p));
   });
   loan.payments=[];
 }
@@ -6059,6 +6323,7 @@ function renderReportBody(){
     +'não são dinheiro recebido nem entram no lucro.'
     +'</div>';
 
+  html+=_blocoFormaHtml(rr.from,rr.to);
   html+=graficoLucro();
 
   // Os contadores são BOTÕES desde 22/09/2026: tocar abre a lista de quem está
@@ -6215,6 +6480,7 @@ function openPayAll(key){
   if(!clientLoans.length){showToast('Nenhum empréstimo ativo','error');return;}
   var totalBal=clientLoans.reduce(function(s,l){return s+getBalance(l);},0);
   var nome=clientLoans[0].name;
+  _formaSel='pix';
   modal('<div class="modal-header"><span class="modal-title">Pagar — '+esc(nome)+'</span><button class="modal-close" onclick="closeModal()">×</button></div>'
     +'<div style="margin-bottom:10px"><div style="font-size:11px;color:var(--dim);margin-bottom:4px">Total em aberto ('+clientLoans.length+' empréstimos)</div>'
     +'<div style="font-size:20px;font-weight:800;color:var(--ac)">'+fmt(totalBal)+'</div></div>'
@@ -6222,6 +6488,7 @@ function openPayAll(key){
     +'<input id="payall-val" type="number" step="0.01" placeholder="0,00" value="'+totalBal.toFixed(2)+'" style="width:100%;box-sizing:border-box;background:var(--pn2);border:0.5px solid var(--ln);border-radius:8px;padding:10px 12px;font-size:16px;font-family:inherit;outline:none"></div>'
     +'<div style="margin-bottom:12px"><label style="font-size:11px;font-weight:700;color:var(--tx);display:block;margin-bottom:5px">Observação (opcional)</label>'
     +'<input id="payall-note" type="text" placeholder="Ex: PIX, dinheiro..." style="width:100%;box-sizing:border-box;background:var(--pn2);border:0.5px solid var(--ln);border-radius:8px;padding:9px 12px;font-size:12px;font-family:inherit;outline:none"></div>'
+    +_formaHtml('Como entrou','0 0 12px')
     +'<button class="btn-primary" onclick="doPayAll(\''+key+'\')"  style="width:100%">Confirmar pagamento</button>');
 }
 function doPayAll(key){
@@ -6230,6 +6497,8 @@ function doPayAll(key){
   if(!val||val<=0){showToast('Informe o valor','error');return;}
   var clientLoans=loans.filter(function(l){return clientKey(l.name)===key&&!l.paid;});
   var remaining=val, pagos=[];
+  // forma só quando a janela está aberta (a bancada chama doPayAll direto)
+  var fm=document.getElementById('payall-val')&&document.getElementById('payall-val').value!==undefined&&document.getElementById('payall-val').id?_formaSel:'';
   clientLoans.sort(function(a,b){return new Date(a.dueDate)-new Date(b.dueDate);});
   clientLoans.forEach(function(loan){
     if(remaining<=0)return;
@@ -6239,7 +6508,7 @@ function doPayAll(key){
         if(remaining>=(p.currentAmount||0)-0.01){
           remaining=parseFloat((remaining-p.currentAmount).toFixed(2));
           p.paid=true;p.paidDate=today();
-          loan.history.push({date:today(),type:'pagamento_final',value:p.currentAmount,note:'Parcela '+p.n+' (pagar tudo)'});
+          loan.history.push(_comForma({date:today(),type:'pagamento_final',value:p.currentAmount,note:'Parcela '+p.n+' (pagar tudo)'},fm));
         }
       });
       // Sobra menor que a próxima parcela: abate parcialmente em vez de sumir
@@ -6249,7 +6518,7 @@ function doPayAll(key){
           var ap=Math.min(remaining,prox.currentAmount||0);
           prox.currentAmount=parseFloat(((prox.currentAmount||0)-ap).toFixed(2));
           remaining=parseFloat((remaining-ap).toFixed(2));
-          loan.history.push({date:today(),type:'pagamento_parcial',value:ap,note:'Abatimento parcial parcela '+prox.n+' (pagar tudo)'});
+          loan.history.push(_comForma({date:today(),type:'pagamento_parcial',value:ap,note:'Abatimento parcial parcela '+prox.n+' (pagar tudo)'},fm));
         }
       }
       syncParceledLoan(loan);
@@ -6273,9 +6542,9 @@ function doPayAll(key){
       // em lancamento NOVO. O antigo 'pagamento_total' continua sendo RECONHECIDO
       // na leitura (razao e _histLabel), porque ja existem lancamentos gravados
       // com ele e o passado nunca pode parar de ser lido.
-      loan.history.push({date:today(),type:'pagamento_final',description:'Pagamento total (pagar tudo)',value:pay,vencimento:_vencAgora(loan),note:note});
+      loan.history.push(_comForma({date:today(),type:'pagamento_final',description:'Pagamento total (pagar tudo)',value:pay,vencimento:_vencAgora(loan),note:note},fm));
     }else{
-      loan.payments.push({id:Date.now()+'_'+loan.id,date:today(),value:pay,note:note||'Pagar tudo parcial',vencimento:_vencAgora(loan)});
+      loan.payments.push(_comForma({id:Date.now()+'_'+loan.id,date:today(),value:pay,note:note||'Pagar tudo parcial',vencimento:_vencAgora(loan)},fm));
     }
     if(pagos.indexOf(loan.id)<0)pagos.push(loan.id);
   });
