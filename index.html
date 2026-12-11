@@ -405,6 +405,12 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .aviso-venc{margin:10px 14px 0;border-left:3px solid var(--am);background:var(--pn);
   border-radius:0 10px 10px 0;padding:9px 12px;font-size:12.5px;line-height:1.45}
 .aviso-venc b{color:var(--am)}
+.jt-l{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 14px;border-bottom:1px solid var(--ln);cursor:pointer}
+.jt-l:last-child{border-bottom:none}
+.jt-l input{width:20px;height:20px;accent-color:var(--ac);flex:none}
+.jt-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.jt-chips .seg-btn{min-height:46px;min-width:72px;flex:1}
+.jt-chips .inp{flex:1 1 120px;min-height:46px;margin:0}
 /* três quadros colados do bloco de PIX (Relatórios) */
 .trio{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--ln);
   border:1px solid var(--ln);border-radius:12px;overflow:hidden;margin:0 14px}
@@ -597,7 +603,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 // tinha resposta.
 // REGRA AO PUBLICAR: trocar esta data E a do `var VERSAO` dentro do sw.js.
 // As duas, sempre juntas, com o mesmo valor.
-var VERSAO_APP = '2026-12-11.1';
+var VERSAO_APP = '2026-12-11.3';
 
 var CONFIG = {
 
@@ -2005,7 +2011,7 @@ function _dataPagMin(loan){
   ((loan&&loan.history)||[]).forEach(function(e){
     if(!e||!e.date)return;
     var t=e.type||'';
-    if(t==='emprestimo'||t==='empréstimo'||t==='renovacao'||t==='desconto'||t==='ajuste'){
+    if(t==='emprestimo'||t==='empréstimo'||t==='renovacao'||t==='desconto'||t==='ajuste'||t==='juncao'){
       if(e.date>u)u=e.date;
     }
   });
@@ -2032,10 +2038,10 @@ function _dataPagOk(loan,d){
 // nunca rolou) mais o de valores adicionados depois, menos juro perdoado.
 function _juroDoPeriodo(l){
   var ls=ledger(l).linhas,ini=0,i,soma=0;
-  for(i=ls.length-1;i>=0;i--){if(ls[i].tipo==='renovacao'){ini=i;break;}}
+  for(i=ls.length-1;i>=0;i--){if(ls[i].tipo==='renovacao'||ls[i].tipo==='juncao'){ini=i;break;}}
   for(i=ini;i<ls.length;i++){
     var t=ls[i].tipo;
-    if(t==='renovacao'||t==='emprestimo'||t==='empréstimo'||t==='desconto')
+    if(t==='renovacao'||t==='emprestimo'||t==='empréstimo'||t==='desconto'||t==='juncao')
       soma=_r2(soma+(ls[i].juroCobrado||0));
   }
   return Math.max(0,soma);
@@ -2192,6 +2198,7 @@ function _r2(n){n=Number(n)||0;return (n<0?-Math.round(-n*100):Math.round(n*100)
 // e só então o saldo rola cobrando o juro do mês seguinte.
 function _ledgerOrdem(t){
   t=t||'';
+  if(t==='juncao')return -2;                 // nasce antes de qualquer pagamento do mesmo dia
   if(t==='estorno')return 0;
   if(t.indexOf('pagamento')>=0)return 1;
   if(t==='desconto')return 2;
@@ -2231,12 +2238,13 @@ function _ledgerCalc(loan){
   // 1) juntar as fontes: o histórico + os pagamentos do período corrente
   //    (que ainda não foram fechados dentro de history).
   var eventos=[];
-  (loan.history||[]).forEach(function(h){
+  (loan.history||[]).forEach(function(h,hi){
     if(!h)return;
-    eventos.push({date:h.date||'',type:h.type||'',value:parseFloat(h.value)||0,
+    eventos.push({_hi:hi,date:h.date||'',type:h.type||'',value:parseFloat(h.value)||0,
       note:h.note||h.description||'',rate:h.rate,atual:false,
       // capital: usado só pelo ramo 'ajuste' — é a diferença SEM o juro (ver C3).
       capital:h.capital,forma:h.forma,
+      juros:h.juros,risco:h.risco,
       pagamentoOriginal:h.pagamentoOriginal});
     // ESTORNO — leia com atenção, aqui mora uma armadilha.
     // estornoPagamento() APAGA o pagamento de loan.payments e grava só o rastro.
@@ -2269,6 +2277,25 @@ function _ledgerCalc(loan){
   // 2) ordenar por data e, no mesmo dia, pela ordem real dos fatos (estável).
   //    A chave de ordem sai uma vez por evento — dentro do comparador ela seria
   //    recalculada umas 5x por evento a cada painel.
+  // RENOVOU E DEPOIS RECEBEU NO MESMO DIA (corrigido em 11/12/2026).
+  // A ordem por tipo põe todo pagamento antes da renovação do mesmo dia — certo
+  // quando o cliente paga e depois rola (o caso comum), errado quando o dono
+  // renova primeiro e recebe depois: o pagamento caía no período antigo e o juro
+  // da renovação virava abatimento de capital. O histórico grava na ordem real
+  // dos fatos; então um pagamento gravado DEPOIS de uma renovação da mesma data
+  // (ou que ainda está em loan.payments, o período aberto) vai depois dela.
+  // Nada mais muda de lugar.
+  var _renovDia={};
+  eventos.forEach(function(e){
+    if(e.type==='renovacao'&&e._hi!=null&&(_renovDia[e.date]==null||e._hi<_renovDia[e.date]))_renovDia[e.date]=e._hi;
+  });
+  eventos.forEach(function(e){
+    if(e._ordem!=null||!e.type||e.type.indexOf('pagamento')<0)return;
+    var r=_renovDia[e.date];
+    if(r==null)return;
+    var depois=e.atual||(e._hi!=null&&e._hi>r);
+    if(depois)e._ordem=5.5;
+  });
   eventos.forEach(function(e,i){e._i=i;e._o=(e._ordem==null)?_ledgerOrdem(e.type):e._ordem;});
   eventos.sort(function(a,b){
     if(a.date!==b.date)return (a.date<b.date)?-1:1;
@@ -2280,7 +2307,7 @@ function _ledgerCalc(loan){
   // busca do nome global custa caro num laco desse tamanho.
   var R=_r2;
   var jurosPendente=0,capitalEmprestado=0,jurosRecebido=0,capitalAbatido=0,
-      recebidoTotal=0,descontoTotal=0,saldo=0,periodo=1;
+      recebidoTotal=0,descontoTotal=0,saldo=0,periodo=1,creditoRisco=0;
   var linhas=eventos.map(function(e){
     var r=_ledgerRate(loan,e),t=e.type||'',V=R(e.value);
     var linha={data:e.date,tipo:t,rotulo:'',valor:V,sinal:'',parteJuros:0,parteCapital:0,
@@ -2363,6 +2390,32 @@ function _ledgerCalc(loan){
       capitalEmprestado=R(capitalEmprestado+capAj);
       saldo=R(saldo+V);
       linha.rotulo='Ajuste';linha.sinal='';
+    }else if(t==='juncao'||t==='juntado'){
+      // JUNÇÃO DE EMPRÉSTIMOS (11/12/2026, aprovado pelo dono).
+      // NÃO É DINHEIRO: não entra em recebido, juro recebido nem desconto.
+      // O que muda de lugar é a DÍVIDA, dividida em duas partes gravadas no
+      // próprio lançamento: `capital` (o que falta do dinheiro emprestado) e
+      // `juros` (juro cobrado e ainda não pago).
+      //  - 'juntado' fica em cada empréstimo antigo: tira dele o saldo, o juro
+      //    pendente e o capital que foi levado — ele fecha em zero.
+      //  - 'juncao' fica no empréstimo novo: recebe exatamente o mesmo.
+      // Somando os dois lados, total emprestado, recebido, lucro e capital na
+      // rua ficam iguais. `risco` preserva o "dinheiro em risco" (conta de caixa).
+      var cJ=R(parseFloat(e.capital)||0),jJ=R(parseFloat(e.juros)||0);
+      if(t==='juncao'){
+        capitalEmprestado=R(capitalEmprestado+cJ);
+        jurosPendente=R(jurosPendente+jJ);
+        saldo=R(saldo+V);
+        creditoRisco=R(creditoRisco+cJ-(parseFloat(e.risco)||0));
+        linha.rotulo='Juntou empréstimos';linha.juroCobrado=jJ;
+      }else{
+        capitalEmprestado=R(capitalEmprestado-cJ);
+        jurosPendente=R(Math.max(0,jurosPendente-jJ));
+        saldo=R(saldo-V);
+        linha.rotulo='Juntado em outro empréstimo';
+      }
+      linha.parteCapital=cJ;linha.parteJuros=jJ;
+      linha.sinal='';
     }else if(t==='congelamento'||t==='descongelamento'){
       // M2 (20/09/2026) — MARCO DE JURO CONGELADO / DESCONGELADO.
       // Estes dois tipos NAO SAO DINHEIRO. Eles so registram o dia em que o
@@ -2400,7 +2453,7 @@ function _ledgerCalc(loan){
     jurosPendente:jurosPendente,
     descontoTotal:descontoTotal,
     saldo:saldoFinal,
-    emRisco:R(Math.max(0,capitalEmprestado-recebidoTotal))
+    emRisco:R(Math.max(0,capitalEmprestado-recebidoTotal-creditoRisco))
   };
 }
 // ===== Funções derivadas — todas saem do ledger =====
@@ -2618,7 +2671,7 @@ function _juroDoPeriodoAtual(g){
   var linhas=(g&&g.linhas)||[];
   for(var i=linhas.length-1;i>=0;i--){
     var t=linhas[i].tipo;
-    if(t==='renovacao'||t==='emprestimo'||t==='empréstimo')return _r2(linhas[i].juroCobrado);
+    if(t==='renovacao'||t==='emprestimo'||t==='empréstimo'||t==='juncao')return _r2(linhas[i].juroCobrado);
   }
   return 0;
 }
@@ -2893,6 +2946,9 @@ function deleteLoan(id){
   var alvo=loans.find(function(x){return x.id===id;});
   pedirConfirmacao({titulo:'Excluir este empréstimo?',
     texto:(alvo?esc(alvo.name)+' · saldo '+fmt(getBalance(alvo))+'.\n':'')
+      +(alvo&&(alvo.history||[]).some(function(h){return h&&h.type==='juncao';})
+        ?'Este empréstimo veio da junção de outros. Excluir apaga a dívida inteira: os antigos continuam fechados e não voltam. Se foi engano, ele fica na lixeira por 30 dias.\n'
+        :'')
       +'O lançamento sai da sua carteira e da nuvem. Essa ação não pode ser desfeita.',
     ok:'Excluir',perigo:true},function(){_deleteLoanExec(id);});
 }
@@ -3880,6 +3936,9 @@ function fichaCorpo(key,op){
   html+='<div style="display:flex;flex-direction:column;gap:8px;margin:16px 14px 0">'
     +'<button class="btn btn-gh" onclick="novoParaCliente(\''+_js(key)+'\')">'+sv(I.plus,18)
       +'Novo empréstimo para '+esc(_primeiroNome(_nomeDoCliente(key)))+'</button>'
+    +(_juntaveis(key).length>1
+      ?'<button class="btn btn-gh" onclick="openJuntar(\''+_js(key)+'\')">'+sv(I.cycle,18)
+        +'Juntar empréstimos</button>':'')
     +(ativos.length>1
       ?'<button class="btn btn-gh" onclick="openPayAll(\''+_js(key)+'\')">'+sv(I.check,18)
         +'Pagar todos — '+fmt(totalCli)+'</button>':'')
@@ -4015,7 +4074,8 @@ function _fichaQuitadoHtml(l,temBorda){
     +' style="border-left:3px solid var(--gr);background:'+(aberto?'var(--pn2)':'var(--pn)')
     +((temBorda&&!aberto)?';border-bottom:1px solid var(--ln)':'')+'">'
     +'<span class="emp-linha-t">pegou '+fmt(loanPrincipal(l))
-      +' · <span style="color:var(--gr);font-weight:600">quitado</span></span>'
+      +' · <span style="color:'+(_foiJuntado(l)?'var(--dim)':'var(--gr)')+';font-weight:600">'
+      +(_foiJuntado(l)?'juntado em '+_dm(_foiJuntado(l).date):'quitado')+'</span></span>'
     + din(lg.jurosRecebido,14,'var(--ac)')
     +'<span style="color:var(--dim2);font-size:11px;margin-left:8px">'+(aberto?'▴':'▾')+'</span>'
     +'</button>';
@@ -4103,6 +4163,11 @@ function extratoHtml(loan,semFiltro){
       return '<div class="fita">'+fmtDate(li.data)+' · '+pre+esc(li.rotulo)
         +' · juro '+fmt(li.juroCobrado)+' · saldo '+fmt(li.saldoDepois)
         +(extra?'<br>'+esc(extra):'')+'</div>';
+    }
+    if(li.tipo==='juncao'||li.tipo==='juntado'){
+      return '<div class="fita">'+fmtDate(li.data)+' · '+esc(li.rotulo)+' · '+fmt(li.valor)
+        +' ('+fmt(li.parteCapital)+' de empréstimo e '+fmt(li.parteJuros)+' de juro) · saldo '+fmt(li.saldoDepois)
+        +(nota?'<br>'+esc(nota):'')+'</div>';
     }
     if(!li.sinal&&!(li.tipo==='ajuste'&&li.valor>0.004)){
       return '<div class="fita">'+fmtDate(li.data)+' · '+esc(li.rotulo)
@@ -5207,13 +5272,13 @@ var editingId=null;
 function openEdit(id){
   var l=loans.find(function(x){return x.id===id;});if(!l)return;
   editingId=id;
-  if(l.parcelas&&l.parcelas.length){
+  if((l.parcelas&&l.parcelas.length)||_temJuncao(l)){
     modal('<div class="modal-header"><span class="modal-title">Editar empréstimo</span><button class="modal-close" onclick="closeModal()">×</button></div>'
       +'<div class="field"><label>Nome</label><input id="ed-name" class="inp" type="text" value="'+esc(l.name)+'"></div>'
       +'<div class="field-row"><div class="field"><label>Telefone</label><input id="ed-phone" class="inp" type="tel" value="'+esc(l.phone||'')+'"></div>'
       +'<div class="field"><label>Endereço</label><input id="ed-addr" class="inp" type="text" value="'+esc(l.address||'')+'"></div></div>'
       +'<div class="field"><label>Observação</label><textarea id="ed-note" class="inp" style="resize:vertical;min-height:48px">'+esc(l.note||'')+'</textarea></div>'
-      +'<div style="background:var(--acS);border:0.5px solid var(--ln2);border-radius:7px;padding:7px 10px;font-size:10px;color:var(--ac);margin-bottom:9px">Empréstimo parcelado em '+l.parcelas.length+'×. Pague cada parcela na lista. Para mudar valores, exclua e recrie.</div>'
+      +'<div style="background:var(--acS);border:0.5px solid var(--ln2);border-radius:7px;padding:7px 10px;font-size:10px;color:var(--ac);margin-bottom:9px">'+(_temJuncao(l)?'Empréstimo que veio de uma junção: os valores não se editam aqui. Para mudar, use Receber, Renovar ou desconto.':'Empréstimo parcelado em '+l.parcelas.length+'×. Pague cada parcela na lista. Para mudar valores, exclua e recrie.')+'</div>'
       +'<div class="modal-actions"><button class="btn-secondary" onclick="closeModal()">Cancelar</button><button class="btn-primary" onclick="saveEdit(\''+id+'\')">Salvar</button></div>');
     return;
   }
@@ -5320,7 +5385,7 @@ function saveEdit(id){
   var addr=document.getElementById('ed-addr').value;
   var note=(document.getElementById('ed-note')||{}).value||'';
   l.name=name||l.name;l.phone=phone;l.address=addr;l.note=note;
-  if(!(l.parcelas&&l.parcelas.length)){
+  if(!(l.parcelas&&l.parcelas.length)&&!_temJuncao(l)){
     var amount=parseFloat(document.getElementById('ed-amount').value);
     if(isNaN(amount)||amount<=0)amount=loanPrincipal(l);
     var interest=parseFloat(document.getElementById('ed-int').value);
@@ -5431,6 +5496,8 @@ function shareReceipt(id){
 // Novos tipos: desconto (abate saldo, NAO e dinheiro recebido) e estorno
 // (pagamento lancado por engano e desfeito).
 function _histLabel(t,current){
+  if(t==='juncao')return{label:'Juntou empréstimos',cor:'var(--ac)',valCor:'var(--ac)',sinal:''};
+  if(t==='juntado')return{label:'Juntado em outro empréstimo',cor:'var(--dim)',valCor:'var(--dim2)',sinal:''};
   if(t==='emprestimo'||t==='empréstimo')return{label:'Emprestei',cor:'var(--ac)',valCor:'var(--rd)',sinal:'-'};
   // C5 — 'pagamento_total' e o tipo ANTIGO de quitacao (hoje o app grava
   // 'pagamento_final'). Ele continua reconhecido aqui para os lancamentos ja
@@ -6275,7 +6342,7 @@ function renderReportBody(){
   // contado no dia em que o emprestimo comecou.
   listaCap.forEach(function(l){
     var temLanc=(l.history||[]).some(function(h){
-      return h&&(h.type==='emprestimo'||h.type==='empréstimo');});
+      return h&&(h.type==='emprestimo'||h.type==='empréstimo'||h.type==='juncao');});
     if(temLanc)return;
     if(!inRange(l.startDate,rr.from,rr.to))return;
     totalCapital+=loanPrincipal(l);
@@ -6509,6 +6576,178 @@ function clearRDates(){_rFrom='';_rTo='';_rPeriod='all';renderReport();}
 // ============================================================
 // PAY ALL (cliente)
 // ============================================================
+// ============================================================
+// JUNTAR EMPRÉSTIMOS (11/12/2026 — aprovado pelo dono)
+// ============================================================
+// Soma o que cada empréstimo deve HOJE (já com o juro dele) num empréstimo só.
+// Nada é cobrado na hora. Os antigos fecham com o lançamento 'juntado' e ficam
+// no histórico; o novo nasce com o lançamento 'juncao'. A conta de cada lado
+// está no razão (_ledgerCalc, ramo juncao/juntado).
+// Só entram empréstimos normais em aberto: parcelado e inadimplente ficam fora.
+function _temJuncao(l){
+  return (l&&l.history||[]).some(function(h){return h&&(h.type==='juncao'||h.type==='juntado');});
+}
+function _foiJuntado(l){
+  var h=(l&&l.history||[]).filter(function(x){return x&&x.type==='juntado';});
+  return h.length?h[h.length-1]:null;
+}
+function _juntaveis(key){
+  return loans.filter(function(l){
+    return clientKey(l.name)===key&&!l.paid&&!(l.parcelas&&l.parcelas.length)&&getBalance(l)>0.009;
+  }).sort(function(a,b){return (a.dueDate||'')<(b.dueDate||'')?-1:1;});
+}
+var _jt={key:null,sel:{},taxa:null,venc:null,taxaMan:false,vencMan:false};
+function openJuntar(key){
+  var ls=_juntaveis(key);
+  if(ls.length<2){showToast('Precisa de pelo menos 2 empréstimos em aberto','error');return;}
+  _jt={key:key,sel:{},taxa:null,venc:null,taxaMan:false,vencMan:false};
+  ls.forEach(function(l){_jt.sel[l.id]=true;});
+  _pintarJuntar();
+}
+function _jtSelecionados(){
+  return _juntaveis(_jt.key).filter(function(l){return _jt.sel[l.id];});
+}
+// Enquanto o dono não escolher outra, a taxa é a MAIOR e o vencimento o MAIS
+// PRÓXIMO entre os marcados — desmarcar um empréstimo recalcula os dois.
+function _jtPadroes(){
+  var sel=_jtSelecionados();if(!sel.length)return;
+  if(!_jt.taxaMan)_jt.taxa=Math.max.apply(null,sel.map(function(l){return parseFloat(l.interest)||0;}));
+  if(!_jt.vencMan){
+    var v=sel.map(function(l){return l.dueDate;}).filter(function(x){return x;}).sort()[0];
+    _jt.venc=v||addMonths(today(),1);
+  }
+}
+function _pct(t){return String(t).replace('.',',')+'%';}
+function _pintarJuntar(){
+  _jtPadroes();
+  var ls=_juntaveis(_jt.key),sel=_jtSelecionados();
+  var taxas=[],vencs=[];
+  sel.forEach(function(l){
+    var t=parseFloat(l.interest)||0;if(taxas.indexOf(t)<0)taxas.push(t);
+    if(l.dueDate&&vencs.indexOf(l.dueDate)<0)vencs.push(l.dueDate);
+  });
+  taxas.sort(function(a,b){return a-b;});vencs.sort();
+  var lin=ls.map(function(l,i){
+    var d=daysUntil(l.dueDate);
+    return '<label class="jt-l" for="jt-'+i+'">'
+      +'<input id="jt-'+i+'" type="checkbox"'+(_jt.sel[l.id]?' checked':'')
+      +' onchange="_jt.sel[\''+_js(l.id)+'\']=this.checked;_pintarJuntar()">'
+      +'<span style="flex:1;min-width:0"><span style="display:block;font-size:13.5px;font-weight:600">'+l.interest+'% ao mês</span>'
+      +'<span style="display:block;font-size:11.5px;color:'+(d<0?'var(--rd)':'var(--dim)')+'">'
+      +(d<0?'venceu ':'vence ')+fmtDate(l.dueDate)+'</span></span>'
+      +din(getBalance(l),14)+'</label>';
+  }).join('');
+  var chipTaxa=taxas.map(function(t){
+    return '<button class="seg-btn" aria-pressed="'+(_jt.taxa===t)+'"'+(_jt.taxa===t?' style="border-color:var(--ac);background:var(--acS)"':'')
+      +' onclick="_jt.taxa='+t+';_jt.taxaMan=true;_pintarJuntar()">'+_pct(t)+'</button>';}).join('');
+  var outraTaxa=taxas.indexOf(_jt.taxa)<0;
+  var chipVenc=vencs.map(function(v){
+    return '<button class="seg-btn" aria-pressed="'+(_jt.venc===v)+'"'+(_jt.venc===v?' style="border-color:var(--ac);background:var(--acS)"':'')
+      +' onclick="_jt.venc=\''+v+'\';_jt.vencMan=true;_pintarJuntar()">'+_dm(v)+'</button>';}).join('');
+  var outraData=vencs.indexOf(_jt.venc)<0;
+  modal('<div class="modal-header"><span class="modal-title">Juntar empréstimos</span>'
+    +'<button class="modal-close" onclick="closeModal()" aria-label="Fechar">'+sv(I.x,18)+'</button></div>'
+    +'<div style="font-size:12.5px;color:var(--dim);line-height:1.5;margin-bottom:10px">'+esc(_nomeDoCliente(_jt.key))
+    +' · soma o que cada um deve hoje, já com o juro dele, num empréstimo só. Nada é cobrado a mais na hora de juntar.</div>'
+    +'<div class="rot">Quais juntar · '+sel.length+' de '+ls.length+'</div>'
+    +'<div class="bloco" style="margin:4px 0 12px">'+lin+'</div>'
+    +'<div class="rot">Juro do empréstimo juntado</div>'
+    +'<div class="jt-chips">'+chipTaxa
+      +'<input id="jt-taxa" class="inp" type="number" inputmode="decimal" placeholder="Outra %" aria-label="Outra taxa"'
+      +' value="'+(outraTaxa?_jt.taxa:'')+'" oninput="_jtTaxaDigitada(this.value)"></div>'
+    +'<div class="rot" style="margin-top:12px">Vencimento</div>'
+    +'<div class="jt-chips">'+chipVenc
+      +'<input id="jt-venc" class="inp" type="date" aria-label="Outra data" value="'+(outraData?_jt.venc:'')+'"'
+      +' oninput="_jtDataDigitada(this.value)"></div>'
+    +'<div id="jt-prev">'+_jtPreviaHtml()+'</div>'
+    +'<div class="modal-actions"><button class="btn-secondary" onclick="closeModal()">Cancelar</button>'
+    +'<button id="jt-ok" class="btn-primary" onclick="doJuntar()"></button></div>');
+  _jtAtualizar();
+}
+function _jtPreviaHtml(){
+  var sel=_jtSelecionados(),hoje=today();
+  var total=_r2(sel.reduce(function(a,l){return a+getBalance(l);},0));
+  var tx=_jt.taxa||0,vaiVirar=_r2(total*(1+tx/100));
+  return '<div class="preview-box" style="margin-top:12px"><span class="preview-label">Como fica</span>'
+    +'<div class="preview-row"><span>Soma do que ele deve</span><span>'+fmt(total)+'</span></div>'
+    +'<div class="preview-row"><span>Juro</span><span>'+_pct(tx)+' ao mês</span></div>'
+    +'<div class="preview-row"><span>Vence</span><span'+(_jt.venc&&_jt.venc<hoje?' style="color:var(--rd)"':'')+'>'+(_jt.venc?fmtDate(_jt.venc):'—')+'</span></div>'
+    +'<div class="preview-row total"><span>Vai dever</span><span>'+fmt(total)+'</span></div>'
+    +'<div style="font-size:11.5px;color:var(--dim2);margin-top:6px;line-height:1.45">Se não pagar nada até o vencimento, '
+    +'ao renovar passa a dever '+fmt(vaiVirar)+' ('+_pct(tx)+' sobre o total).</div></div>'
+    +'<div style="font-size:11.5px;color:var(--dim2);margin:8px 0 0;line-height:1.5">Os empréstimos antigos continuam no histórico '
+    +'como "juntado em '+_dm(hoje)+'". O total emprestado e o lucro não mudam.</div>';
+}
+// Atualiza só o "Como fica" e o botão — digitar num campo não pode redesenhar a
+// janela, senão o toque seguinte (em Juntar) cai num botão que já não existe.
+function _jtAtualizar(){
+  var sel=_jtSelecionados();
+  var p=document.getElementById('jt-prev');if(p)p.innerHTML=_jtPreviaHtml();
+  var ok=sel.length>=2&&_jt.venc&&_jt.taxa>0;
+  var b=document.getElementById('jt-ok');
+  if(b){b.disabled=!ok;b.style.opacity=ok?'1':'.45';
+    b.textContent=sel.length>=2?'Juntar '+sel.length+' empréstimos':'Marque pelo menos 2';}
+}
+function _jtTaxaDigitada(v){
+  var n=parseFloat(String(v).replace(',','.'));
+  if(n>0){_jt.taxa=n;_jt.taxaMan=true;}
+  _jtMarcarChips();_jtAtualizar();
+}
+function _jtDataDigitada(v){
+  if(/^\d{4}-\d{2}-\d{2}$/.test(v)){_jt.venc=v;_jt.vencMan=true;}
+  _jtMarcarChips();_jtAtualizar();
+}
+function _jtMarcarChips(){
+  var bs=document.querySelectorAll('.jt-chips .seg-btn');
+  for(var i=0;i<bs.length;i++){bs[i].setAttribute('aria-pressed','false');bs[i].style.borderColor='';bs[i].style.background='';}
+}
+function doJuntar(){
+  var sel=_jtSelecionados();
+  if(sel.length<2||!_jt.venc||!(_jt.taxa>0))return;
+  var nome=_nomeDoCliente(_jt.key);
+  _redeAntesDeOperacao('antes de juntar '+sel.length+' empréstimos de '+nome,function(){_doJuntarExec();});
+}
+function _doJuntarExec(){
+  var sel=_jtSelecionados();
+  if(sel.length<2)return;
+  var hoje=today(),novoId=uid(),taxa=_jt.taxa,venc=_jt.venc;
+  var tot=0,cap=0,jur=0,risco=0,ids=[];
+  var base=sel[0];
+  sel.forEach(function(l){
+    // Tudo medido ANTES de mexer nos pagamentos do período: getBalance desconta
+    // loan.payments, e depois de movê-los para o histórico o saldo voltaria a ser
+    // o de antes do pagamento (o cliente pagaria duas vezes).
+    var g=ledger(l),bal=getBalance(l);
+    var jp=_r2(Math.min(Math.max(0,g.jurosPendente),bal));
+    // capital levado = o que ainda falta voltar do dinheiro emprestado. Se houve
+    // desconto no capital, isso pode ser mais que (saldo - juro): é o mesmo
+    // descompasso que o empréstimo antigo já tinha, e assim o "capital na rua"
+    // fica igual antes e depois de juntar.
+    var cp=capitalNaRua(l);
+    (l.payments||[]).forEach(function(p){l.history.push(_pagParaHist(p));});
+    l.payments=[];
+    tot=_r2(tot+bal);cap=_r2(cap+cp);jur=_r2(jur+jp);risco=_r2(risco+g.emRisco);
+    l.history.push({date:hoje,type:'juntado',value:bal,capital:cp,juros:jp,destino:novoId,note:''});
+    l.paid=true;l.currentAmount=0;
+    ids.push(l.id);
+  });
+  // a nota do lançamento antigo fica com o total certo
+  sel.forEach(function(l){var h=l.history[l.history.length-1];
+    h.note='Juntado com '+(sel.length===2?'outro empréstimo':'outros '+(sel.length-1)+' empréstimos')+'. Total juntado: '+fmt(tot)+'.';});
+  var novo={id:novoId,name:base.name,phone:base.phone||'',address:base.address||'',
+    originalAmount:tot,principal:0,interest:taxa,startDate:hoje,dueDate:venc,note:'',
+    paid:false,payments:[],parcelas:[],docRG:'',docResidencia:'',
+    history:[{date:hoje,type:'juncao',value:tot,capital:cap,juros:jur,risco:risco,rate:taxa,origem:ids,
+      note:'Juntou '+sel.length+' empréstimos.'}]};
+  novo.currentAmount=tot;
+  loans.push(novo);
+  ids.push(novoId);
+  save(ids);
+  closeModal();
+  fichaLoanId=novoId;fichaExtratoId=null;
+  renderAll();
+  showToast('🔗 '+sel.length+' empréstimos juntados: '+fmt(tot)+' · vence '+fmtDate(venc));
+}
 function openPayAll(key){
   var clientLoans=loans.filter(function(l){return clientKey(l.name)===key&&!l.paid;});
   if(!clientLoans.length){showToast('Nenhum empréstimo ativo','error');return;}
@@ -7448,6 +7687,8 @@ function conferirContas(){
 // isso o app pergunta em vez de bloquear.
 function _mesmoEmprestimo(a,b){
   if(!a||!b)return false;
+  // empréstimo que veio de junção (principal 0, nasce no dia) não é cópia de outro
+  if(_temJuncao(a)||_temJuncao(b))return false;
   return clientKey(a.name)===clientKey(b.name)
     && _r2(a.principal)===_r2(b.principal)
     && String(a.interest)===String(b.interest)
