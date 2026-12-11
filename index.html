@@ -597,7 +597,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 // tinha resposta.
 // REGRA AO PUBLICAR: trocar esta data E a do `var VERSAO` dentro do sw.js.
 // As duas, sempre juntas, com o mesmo valor.
-var VERSAO_APP = '2026-11-12.1';
+var VERSAO_APP = '2026-12-11.1';
 
 var CONFIG = {
 
@@ -1624,6 +1624,27 @@ function fmt(v){return new Intl.NumberFormat('pt-BR',{style:'currency',currency:
 function fmtDate(s){if(!s)return'';var p=s.split('-');return p[2]+'/'+p[1]+'/'+p[0];}
 function today(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function addDays(s,n){var d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return d.toISOString().split('T')[0];}
+// 11/12/2026 — "UM MÊS" É O MESMO DIA DO MÊS SEGUINTE (decisão do dono).
+// Antes o prazo era 30 dias corridos e o dia escorregava (11/12 → 10/01 → 09/02).
+// Agora: 11/12 → 11/01 → 11/02. Dia que não existe no mês vira o último dia
+// dele (31/01 + 1 mês = 28/02). Parcelas contam SEMPRE a partir da data do
+// empréstimo (addMonths(início,k)), nunca encadeadas, para o 31 não virar 28 para sempre.
+function addMonths(s,n){
+  var p=String(s||'').split('-');
+  var y=parseInt(p[0],10),m=parseInt(p[1],10)-1+n,d=parseInt(p[2],10);
+  if(isNaN(y)||isNaN(m)||isNaN(d))return s;
+  y+=Math.floor(m/12);m=((m%12)+12)%12;
+  var ult=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+  if(d>ult)d=ult;
+  return y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+// Próximo vencimento de uma RENOVAÇÃO: um mês depois do vencimento que está
+// sendo rolado — não do dia em que o dono tocou em Renovar. Quem paga adiantado
+// não perde dias; quem renova atrasado continua no dia dele.
+function _vencDaRenovacao(loan){
+  var base=(loan&&loan.dueDate)||today();
+  return addMonths(base,1);
+}
 function uid(){return Math.random().toString(36).slice(2,10);}
 function daysUntil(s){var n=new Date();n.setHours(0,0,0,0);return Math.ceil((new Date(s+'T00:00:00')-n)/86400000);}
 function clientKey(name){return(name||'').trim().toLowerCase();}
@@ -1825,7 +1846,7 @@ function accrueParcelas(){
         // Formato YYYY-MM-DD, o mesmo de today() e de addDays() no resto do arquivo.
         var venc=p.dueDate;
         p.currentAmount=parseFloat((before+juros).toFixed(2));
-        p.dueDate=addDays(p.dueDate,CONFIG.CICLO_DIAS);
+        p.dueDate=addMonths(p.dueDate,1);
         l.history=l.history||[];
         // rate: congela a taxa usada AGORA, para o passado nao mudar se a taxa mudar
         l.history.push({date:venc,type:'renovacao',value:before,rate:l.interest,note:'Parcela '+p.n+': juros '+l.interest+'%: +'+fmt(juros)+'. Novo saldo da parcela: '+fmt(p.currentAmount)});
@@ -3930,7 +3951,7 @@ function _fichaEmprestimoAbertoHtml(l,temBorda){
                  :'Venceu há '+Math.abs(_atraso)+' dia'+(Math.abs(_atraso)>1?'s':'')+'. Rolar para o próximo mês?')+'</div>'
       +'<div style="font-size:12.5px;color:var(--dim);line-height:1.5">Sobra '+fmt(bal)
       +'. Com o juro de '+l.interest+'% vira <span class="mono" style="color:var(--tx);font-weight:600">'
-      +fmt(_novoTotal)+'</span>, vencendo em '+_dm(addDays(today(),CONFIG.CICLO_DIAS))+'.</div></div>';
+      +fmt(_novoTotal)+'</span>, vencendo em '+_dm(_vencDaRenovacao(l))+'.</div></div>';
   }
 
   // Parcelas, quando for o caso.
@@ -4703,11 +4724,20 @@ function _previaEmprestimo(){
     +'<div class="preview-row total"><span>Total a receber</span><span>'+fmt(total)+'</span></div>';
   if(n>1){
     html+='<div class="preview-row"><span>Parcelas</span><span>'+n+'x de '+fmt(total/n)+'</span></div>'
-      +'<div style="font-size:11.5px;color:var(--dim2);margin-top:6px;line-height:1.45">1ª vence '
-      +fmtDate(addDays(formData.startDate||today(),CONFIG.CICLO_DIAS))+' · cada parcela acumula o juro do mês se atrasar</div>';
+      +'<div style="margin-top:8px;border-top:1px solid var(--ln);padding-top:6px" id="form-datas-parc">';
+    // as datas de TODAS as parcelas — a mesma conta que addLoan() vai gravar
+    var _ini=formData.startDate||today(),_acc=0;
+    for(var k=1;k<=n;k++){
+      var _pp=(k<n)?parseFloat((amt/n).toFixed(2)):parseFloat((amt-_acc).toFixed(2));
+      _acc=parseFloat((_acc+_pp).toFixed(2));
+      html+='<div class="preview-row"><span>'+k+'ª · '+fmtDate(addMonths(_ini,k))+'</span>'
+        +'<span>'+fmt(_pp*(1+rate/100))+'</span></div>';
+    }
+    html+='</div><div style="font-size:11.5px;color:var(--dim2);margin-top:6px;line-height:1.45">'
+      +'Cada parcela acumula o juro do mês se atrasar.</div>';
   }else{
     html+='<div style="font-size:11.5px;color:var(--dim2);margin-top:6px">Vence em '
-      +fmtDate(addDays(formData.startDate||today(),CONFIG.CICLO_DIAS))+'</div>';
+      +fmtDate(addMonths(formData.startDate||today(),1))+'</div>';
   }
   return html+'</div>';
 }
@@ -4903,12 +4933,12 @@ function _addLoanExec(){
     for(var k=1;k<=nParc;k++){
       var pPrin=(k<nParc)?parseFloat((amt/nParc).toFixed(2)):parseFloat((amt-acc).toFixed(2));
       acc=parseFloat((acc+pPrin).toFixed(2));
-      loan.parcelas.push({id:uid(),n:k,principal:pPrin,currentAmount:parseFloat((pPrin*(1+rate)).toFixed(2)),dueDate:addDays(start,CONFIG.CICLO_DIAS*k),paid:false});
+      loan.parcelas.push({id:uid(),n:k,principal:pPrin,currentAmount:parseFloat((pPrin*(1+rate)).toFixed(2)),dueDate:addMonths(start,k),paid:false});
     }
     syncParceledLoan(loan);
   }else{
     loan.currentAmount=parseFloat((amt*(1+rate)).toFixed(2));
-    loan.dueDate=addDays(start,CONFIG.CICLO_DIAS);
+    loan.dueDate=addMonths(start,1);
   }
   loans.push(loan);save(loan.id);renderAll();closeModal();
   showToast('✅ Empréstimo de '+loan.name+(nParc>1?' ('+nParc+'x)':'')+' adicionado');
@@ -5114,14 +5144,18 @@ function updateRenewPreview(){
   var base=parseFloat((balance-desc).toFixed(2));
   var juros=parseFloat((base*loan.interest/100).toFixed(2));
   var newTotal=parseFloat((base+juros).toFixed(2));
-  var newDue=addDays(today(),CONFIG.CICLO_DIAS);
+  var newDue=_vencDaRenovacao(loan);
   box.innerHTML='<div class="preview-box"><div class="preview-label">Cálculo</div>'
     +'<div class="preview-row"><span>Saldo devedor atual</span><span style="font-weight:700">'+fmt(balance)+'</span></div>'
     +(desc>0?'<div class="preview-row"><span>Desconto</span><span style="color:var(--gr)">-'+fmt(desc)+'</span></div>':'')
     +(desc>0?'<div class="preview-row"><span>Saldo após desconto</span><span style="font-weight:700">'+fmt(base)+'</span></div>':'')
     +'<div class="preview-row"><span>Juros '+loan.interest+'% sobre saldo</span><span style="color:var(--rd)">+'+fmt(juros)+'</span></div>'
     +'<div class="preview-row total"><span>Novo total (próx. mês)</span><span style="color:var(--ac)">'+fmt(newTotal)+'</span></div>'
-    +'<div style="font-size:10px;color:var(--dim);margin-top:4px">Novo vencimento: '+fmtDate(newDue)+'</div>'
+    +'<div style="font-size:12px;color:var(--tx);margin-top:6px">Novo vencimento: <b>'+fmtDate(newDue)+'</b>'
+      +(loan.dueDate?' <span style="color:var(--dim)">(vencia '+fmtDate(loan.dueDate)+')</span>':'')+'</div>'
+    // renovou com mais de um mês de atraso: o novo vencimento ainda fica para trás
+    +(newDue<today()?'<div style="font-size:11.5px;color:var(--am);margin-top:4px;line-height:1.45">'
+      +'Mesmo renovado, continua vencido: este juro cobre só um mês. Para cobrar o mês seguinte, renove de novo.</div>':'')
     +(base<=0?'<div style="font-size:10px;color:var(--gr);margin-top:4px">O desconto zera o saldo: a dívida será encerrada por acordo, sem renovação.</div>':'')
     +'</div>';
 }
@@ -5160,10 +5194,10 @@ function _doRenewExec(id,desc,dmot){
   loan.currentAmount=newTotal;
   loan.originalAmount=balance;
   loan.startDate=today();
-  loan.dueDate=addDays(today(),CONFIG.CICLO_DIAS);
+  loan.dueDate=_vencDaRenovacao(loan);
   loan.payments=[];
   save(id);renderAll();closeModal();
-  showToast('🔄 Renovado! Novo total: '+fmt(newTotal)+(desc>0?' (desconto de '+fmt(desc)+')':''));
+  showToast('🔄 Renovado! Novo total: '+fmt(newTotal)+' · vence '+fmtDate(loan.dueDate)+(desc>0?' (desconto de '+fmt(desc)+')':''));
 }
 
 // ============================================================
