@@ -603,7 +603,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 // tinha resposta.
 // REGRA AO PUBLICAR: trocar esta data E a do `var VERSAO` dentro do sw.js.
 // As duas, sempre juntas, com o mesmo valor.
-var VERSAO_APP = '2026-12-11.3';
+var VERSAO_APP = '2026-12-11.4';
 
 var CONFIG = {
 
@@ -1890,16 +1890,45 @@ function payParcela(loanId,pid,forma){
   save(loanId);renderAll();
   showToast('✅ Parcela '+p.n+' paga ('+fmt(p.currentAmount)+')');
 }
+// Juro de atraso de UMA parcela, só quando o dono manda. Mesma conta que a
+// rolagem automática fazia: juro da taxa do empréstimo sobre o valor da parcela,
+// lançado na data do vencimento, e o vencimento vai um mês para a frente.
+function cobrarJuroParcela(loanId,pid){
+  var l=loans.find(function(x){return x.id===loanId;});if(!l||!l.parcelas)return;
+  var p=l.parcelas.find(function(x){return x.id===pid;});if(!p||p.paid)return;
+  var tx=parseFloat(l.interest)||0;
+  if(!(tx>0)||daysUntil(p.dueDate)>=0)return;
+  var antes=parseFloat(p.currentAmount)||0;
+  var juros=parseFloat((antes*tx/100).toFixed(2));
+  var novoVenc=addMonths(p.dueDate,1);
+  pedirConfirmacao({titulo:'Cobrar '+fmt(juros)+' de juro da '+p.n+'ª parcela?',
+    texto:esc(l.name)+' · venceu em '+fmtDate(p.dueDate)+'.\n'+tx+'% sobre '+fmt(antes)+': a parcela passa a '
+      +fmt(_r2(antes+juros))+' e vence em '+fmtDate(novoVenc)+'.',
+    ok:'Cobrar juro'},function(){
+    var venc=p.dueDate;
+    p.currentAmount=_r2(antes+juros);
+    p.dueDate=novoVenc;
+    l.history=l.history||[];
+    l.history.push({date:venc,type:'renovacao',value:antes,rate:l.interest,
+      note:'Parcela '+p.n+': juro de atraso cobrado pelo dono, '+tx+'%: +'+fmt(juros)+'. Novo saldo da parcela: '+fmt(p.currentAmount)});
+    syncParceledLoan(l);
+    save(loanId);renderAll();
+    showToast('Juro de '+fmt(juros)+' lançado na '+p.n+'ª parcela');
+  });
+}
 function renderParcelasList(loan){
   return loan.parcelas.map(function(p){
       var d=daysUntil(p.dueDate);
       var over=!p.paid&&d<0;
       var sc=p.paid?'var(--gr)':over?'var(--rd)':(d<=3?'var(--am)':'var(--dim2)');
       var st=p.paid?'paga':over?'venceu há '+Math.abs(d)+'d':(d===0?'vence hoje':'em '+d+'d');
+      var podeJuro=over&&parseFloat(loan.interest)>0;
       return '<div class="kv" style="align-items:center;padding-top:6px;padding-bottom:6px">'
         +'<span style="min-width:0">'
           +'<span style="font-size:13.5px;font-weight:600">'+p.n+'ª parcela</span>'
           +'<span style="display:block;font-size:11.5px;color:'+sc+'">'+fmtDate(p.dueDate)+' · '+st+'</span>'
+          +(podeJuro?'<button class="btn-txt" style="padding:4px 0;min-height:32px;font-size:12px;color:var(--am)"'
+            +' onclick="cobrarJuroParcela(\''+_js(loan.id)+'\',\''+_js(p.id)+'\')">cobrar juro do atraso</button>':'')
         +'</span>'
         +'<span style="display:flex;align-items:center;gap:9px;flex:none">'
         + din(p.currentAmount,14,p.paid?'var(--gr)':'var(--tx)')
@@ -2990,9 +3019,12 @@ function updateInadBadge(){
 // que fazia um aparelho lancar juro em cima de saldo desatualizado e depois
 // empurrar isso por cima do outro.
 function accrueTudo(){
-  var a=accrueInadimplentes();
-  var b=accrueParcelas();
-  return a||b;
+  // 11/12/2026 — PARCELA ATRASADA NÃO GANHA JURO SOZINHA (decisão do dono:
+  // "não deve somar mais nenhum valor sem minha autorização"). O juro do atraso
+  // de parcela agora só entra pelo botão "Cobrar juro do atraso", parcela a
+  // parcela, com confirmação. accrueParcelas() continua existindo, mas não é
+  // mais chamada ao abrir o app. Inadimplente continua como estava.
+  return accrueInadimplentes();
 }
 // ============================================================
 // D1 — SERVICE WORKER: O APP ABRE SEM INTERNET
