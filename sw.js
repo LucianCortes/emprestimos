@@ -5,10 +5,14 @@
 // navegador tenta buscar a pagina no servidor, falha, e o dono fica sem o app.
 // Aqui a propria pagina fica guardada no aparelho.
 //
-// Estrategia: CACHE PRIMEIRO, ATUALIZA EM SEGUNDO PLANO.
-//   - responde na hora com a copia guardada (abre instantaneo e offline);
-//   - em paralelo busca a versao nova na rede e regrava a copia;
-//   - a versao nova aparece na PROXIMA abertura (o app avisa por toast).
+// Estrategia (18/12/2026):
+//   - A PAGINA DO APP (index.html): REDE PRIMEIRO. Com internet, abre sempre a
+//     versao publicada mais nova. Sem internet (ou rede travada por mais de
+//     4 segundos), abre a copia guardada. Antes era cache primeiro, e o
+//     aparelho ficava DIAS rodando a versao velha — com regras velhas.
+//   - O resto (manifesto, biblioteca da nuvem, fontes): cache primeiro,
+//     atualizando em segundo plano.
+//   - Versao nova assume na hora (skipWaiting) e o app recarrega sozinho.
 //
 // REGRA INEGOCIAVEL: NADA do Supabase passa por aqui. Nem a API (dados), nem o
 // storage (fotos). Se uma resposta de dados caisse no cache, o app poderia
@@ -18,7 +22,7 @@
 'use strict';
 
 // Troque a data ao publicar uma versao nova: e isso que apaga o cache velho.
-var VERSAO = '2026-12-11.4';
+var VERSAO = '2026-12-18.1';
 var CACHE = 'emprestimos-' + VERSAO;
 
 // O minimo para o app abrir sozinho: a propria pagina, o manifesto e a
@@ -55,9 +59,9 @@ self.addEventListener('install', function (ev) {
       }));
     })
   );
-  // Sem skipWaiting de proposito: trocar o worker por baixo de uma pagina ja
-  // aberta e receita de tela pela metade. A versao nova entra quando o dono
-  // fechar e abrir o app — e o app avisa isso por toast.
+  // 18/12 — skipWaiting: a versao nova assume ja. O app recarrega sozinho
+  // (evento controllerchange no index.html), menos no meio de um lancamento.
+  self.skipWaiting();
 });
 
 // ACTIVATE — apaga os caches das versoes anteriores e assume as abas abertas.
@@ -92,6 +96,14 @@ self.addEventListener('fetch', function (ev) {
   // e uma copia velha dele poderia congelar o app numa versao antiga.
   if (req.url.indexOf('/sw.js') >= 0) return;
 
+  // 18/12 — a pagina do app vem da REDE primeiro.
+  var ehPagina = req.mode === 'navigate' ||
+    /\/(index\.html)?(\?.*)?$/.test(new URL(req.url).pathname + new URL(req.url).search);
+  if (ehPagina && new URL(req.url).origin === self.location.origin) {
+    ev.respondWith(paginaRedePrimeiro(req));
+    return;
+  }
+
   ev.respondWith(
     caches.match(req).then(function (guardado) {
       var daRede = fetch(req).then(function (res) {
@@ -115,3 +127,27 @@ self.addEventListener('fetch', function (ev) {
     })
   );
 });
+
+// 18/12/2026 — rede primeiro para a pagina, com limite de 4 s e copia guardada
+// como reserva. A copia e regravada a cada abertura com internet.
+function paginaRedePrimeiro(req) {
+  var daRede = fetch(req, { cache: 'no-store' }).then(function (res) {
+    if (res && res.status === 200) {
+      var copia = res.clone();
+      caches.open(CACHE).then(function (c) {
+        c.put('./index.html', copia.clone()).catch(function () {});
+        c.put(req, copia).catch(function () {});
+      }).catch(function () {});
+    }
+    return res;
+  });
+  var limite = new Promise(function (ok) { setTimeout(ok, 4000, null); });
+  return Promise.race([daRede.catch(function () { return null; }), limite]).then(function (res) {
+    if (res) return res;
+    return caches.match(req).then(function (g) {
+      return g || caches.match('./index.html').then(function (g2) {
+        return g2 || daRede;   // sem copia nenhuma: espera a rede de qualquer jeito
+      });
+    });
+  });
+}

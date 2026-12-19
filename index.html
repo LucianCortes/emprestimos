@@ -529,6 +529,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
          Quando o armazenamento do aparelho enche, a fila de pendencias nao e
          gravada e o lancamento nunca sobe para a nuvem. Este aviso fica FIXO na
          tela ate uma gravacao dar certo de novo — nada de falhar em silencio. -->
+    <div id="aviso-consulta" role="status" style="display:none;margin:8px 14px 0;padding:10px 12px;border-radius:10px;background:var(--rdS,#fde8e8);color:var(--rd,#b42318);font-size:12.5px;font-weight:600;line-height:1.45"></div>
     <div id="aviso-gravacao" role="alert" style="display:none;margin:8px 14px 0;padding:10px 12px;
          border-radius:10px;background:var(--rdS);border:1px solid var(--rd);color:var(--rd);
          font-size:12px;font-weight:600;line-height:1.45"></div>
@@ -603,7 +604,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 // tinha resposta.
 // REGRA AO PUBLICAR: trocar esta data E a do `var VERSAO` dentro do sw.js.
 // As duas, sempre juntas, com o mesmo valor.
-var VERSAO_APP = '2026-12-11.4';
+var VERSAO_APP = '2026-12-18.1';
 
 var CONFIG = {
 
@@ -629,6 +630,13 @@ var CONFIG = {
   // taxa que aquele cliente já tinha e ignora este valor.
   // Escreva entre aspas, como nos botões acima.
   TAXA_PADRAO: '30',
+
+  // O juro de ATRASO que já vem preenchido quando você aperta
+  // "cobrar juro do atraso" numa parcela vencida (decisão de 17/12/2026).
+  // A conta é sobre o valor TOTAL da parcela (ex.: 30% de R$ 1.500 = R$ 450),
+  // e não usa a taxa do empréstimo. Na hora de cobrar você pode trocar o
+  // número; nada é lançado sem a sua confirmação.
+  JURO_ATRASO_PARCELA: '30',
 
   // Tamanho máximo, em pontos de tela, das fotos de documento (RG,
   // comprovante). A foto é reduzida até caber neste tamanho antes de
@@ -683,10 +691,100 @@ var formData={};
 // sincronização.
 var SUPA_URL='https://dqauszhnkswgabkpbznf.supabase.co';
 var SUPA_KEY='sb_publishable_EUqGfUca6mmNCPoBRRo5YQ_eClBC7NG';
+// ============================================================
+// APARELHO PRINCIPAL E REGISTRO DE QUEM FEZ (18/12/2026)
+// ============================================================
+// POR QUE EXISTE. Em 11/12 e em 18/12 lançamentos feitos no telefone foram
+// desfeitos por outro aparelho (computador com dado velho / restauração de
+// backup). E o app não tinha como dizer quem tinha feito o quê. Agora:
+//  - cada aparelho tem uma identidade fixa (APARELHO_ID), guardada nele;
+//  - cada linha nova de histórico leva a hora real e o aparelho (_carimbar);
+//  - a nuvem só aceita gravação do aparelho escolhido como principal; os outros
+//    viram "só consulta" (_somenteConsulta) e não conseguem mudar nada.
+// A trava de verdade está no Supabase (supabase-correcao-dez2026.sql). O que
+// está aqui é a parte do app: mandar a identidade, avisar e não deixar lançar.
+var APARELHO_KEY='emp_aparelho_v1', CONSULTA_KEY='emp_consulta_v1';
+function _aparelhoId(){
+  try{
+    var v=localStorage.getItem(APARELHO_KEY);
+    if(v&&v.length>=10)return v;
+    var r='ap-';
+    for(var i=0;i<18;i++)r+='abcdefghijklmnopqrstuvwxyz0123456789'.charAt(Math.floor(Math.random()*36));
+    localStorage.setItem(APARELHO_KEY,r);
+    return r;
+  }catch(e){return 'ap-sem-armazenamento';}
+}
+// Nome legível, só com letras sem acento (vai num cabeçalho HTTP).
+function _aparelhoNome(){
+  var ua=(typeof navigator!=='undefined'&&navigator.userAgent)||'';
+  var so=/Android/i.test(ua)?'Telefone Android':/iPhone|iPad/i.test(ua)?'iPhone':
+    /Windows/i.test(ua)?'Computador Windows':/Mac OS/i.test(ua)?'Mac':/Linux/i.test(ua)?'Linux':'Aparelho';
+  var nav=/Brave/i.test(ua)?'Brave':/Edg\//.test(ua)?'Edge':/SamsungBrowser/i.test(ua)?'Samsung':
+    /Firefox/i.test(ua)?'Firefox':/Chrome/i.test(ua)?'Chrome':/Safari/i.test(ua)?'Safari':'';
+  return so+(nav?' ('+nav+')':'');
+}
+var APARELHO_ID=_aparelhoId(), APARELHO_NOME=_aparelhoNome();
+// Estado do aparelho principal. null = a nuvem ainda não tem a proteção instalada.
+var _principalInfo=null;
+var _somenteConsulta=(function(){try{return localStorage.getItem(CONSULTA_KEY)==='1';}catch(e){return false;}})();
+function _definirConsulta(sim){
+  _somenteConsulta=!!sim;
+  try{localStorage.setItem(CONSULTA_KEY,sim?'1':'0');}catch(e){}
+  _pintarAvisoConsulta();
+}
+function _pintarAvisoConsulta(){
+  if(typeof document==='undefined')return;
+  var el=document.getElementById('aviso-consulta');
+  if(!el)return;
+  if(_somenteConsulta){
+    el.textContent='Este aparelho é só para consulta. Lance pelo aparelho principal'
+      +(_principalInfo&&_principalInfo.aparelho_nome?' ('+_principalInfo.aparelho_nome+')':'')+'.';
+    el.style.display='block';
+  }else{el.textContent='';el.style.display='none';}
+}
+// Bloqueio de lançamento no aparelho de consulta: desfaz na tela o que acabou de
+// ser feito (volta ao que está gravado no aparelho) e avisa. Nada sobe.
+function _bloqueioConsulta(){
+  try{load();}catch(e){}
+  if(typeof _ledgerInvalidate==='function')_ledgerInvalidate();
+  try{if(typeof closeModal==='function')closeModal();}catch(e){}
+  try{if(typeof renderAll==='function')renderAll();}catch(e){}
+  if(typeof showToast==='function')showToast('Este aparelho é só para consulta. Nada foi lançado — use o aparelho principal.','error');
+}
+// Carimbo: hora real + aparelho em cada linha NOVA de histórico ou pagamento.
+// Linha antiga (de antes desta versão) recebe registradoEm:'' por _marcarAntigos,
+// para nunca ganhar uma data falsa.
+function _carimbarLista(arr){
+  var agora=new Date().toISOString();
+  (arr||[]).forEach(function(e){
+    if(e&&typeof e==='object'&&e.registradoEm===undefined){e.registradoEm=agora;e.aparelho=APARELHO_NOME;}
+  });
+}
+function _carimbar(reg){if(!reg)return;_carimbarLista(reg.history);_carimbarLista(reg.payments);}
+function _marcarAntigos(arr){
+  (arr||[]).forEach(function(r){
+    if(!r)return;
+    [r.history,r.payments].forEach(function(lista){
+      (lista||[]).forEach(function(e){if(e&&typeof e==='object'&&e.registradoEm===undefined)e.registradoEm='';});
+    });
+  });
+}
+function _fmtRegistro(e){
+  if(!e||!e.registradoEm)return '';
+  var d=new Date(e.registradoEm);if(isNaN(d.getTime()))return '';
+  var p=function(n){return (n<10?'0':'')+n;};
+  return 'lançado '+p(d.getDate())+'/'+p(d.getMonth()+1)+' '+p(d.getHours())+':'+p(d.getMinutes())
+    +(e.aparelho?' · '+e.aparelho:'');
+}
+
 var sb=null, cloudOn=false, cloudUser=null, cloudEmail='', _pushTimer=null;
 try{
   if(window.supabase&&window.supabase.createClient){
-    sb=window.supabase.createClient(SUPA_URL,SUPA_KEY);
+    // 18/12/2026 — cada envio leva a identidade do aparelho e a versão do app.
+    // A nuvem usa isso para (1) registrar quem fez cada alteração e (2) aceitar
+    // gravação só do aparelho principal. App velho não manda: fica só consulta.
+    sb=window.supabase.createClient(SUPA_URL,SUPA_KEY,{global:{headers:{
+      'x-aparelho':APARELHO_ID,'x-aparelho-nome':APARELHO_NOME,'x-versao-app':VERSAO_APP}}});
     cloudOn=true;
   }
 }catch(e){cloudOn=false;}
@@ -704,7 +802,9 @@ function save(touched){
   // enviar de menos custa dinheiro. save(null) continua significando
   // "nada mudou de fato" para quem escreveu isso de proposito.
   if(arguments.length===0)touched='*';
+  if(_somenteConsulta){_bloqueioConsulta();return;}   // 18/12 — aparelho de consulta não lança
   _ledgerInvalidate();                 // qualquer gravacao invalida o razao em cache
+  _idList(touched,loans).forEach(function(id){_carimbar(loans.find(function(l){return l.id===id;}));});
   var cliTocados=[];
   loans.forEach(function(l){var id=upsertClient(l);if(id)cliTocados.push(id);});
   markDirty('emprestimos',_idList(touched,loans));
@@ -732,6 +832,7 @@ function load(){
   try{clients=JSON.parse(localStorage.getItem('emp_clients_v3')||localStorage.getItem('emp_clients_v2')||'[]');}catch(e){clients=[];}
   try{inadimplentes=JSON.parse(localStorage.getItem('emp_inad_v1')||'[]');}catch(e){inadimplentes=[];}
   migrateLoans(loans);
+  _marcarAntigos(loans);_marcarAntigos(inadimplentes);   // 18/12 — linha antiga não ganha data falsa
 }
 // Migracao defensiva: garante arrays e o campo principal (capital realmente emprestado)
 function migrateLoans(arr){
@@ -746,7 +847,9 @@ function migrateLoans(arr){
 }
 function saveInad(touched){
   if(arguments.length===0)touched='*';  // D2 — mesma rede de seguranca do save()
+  if(_somenteConsulta){_bloqueioConsulta();return;}   // 18/12 — idem
   _ledgerInvalidate();                 // idem para inadimplentes
+  _idList(touched,inadimplentes).forEach(function(id){_carimbar((inadimplentes||[]).find(function(i){return i.id===id;}));});
   markDirty('inadimplentes',_idList(touched,inadimplentes));
   _saveInadLocal();
   cloudQueue();
@@ -993,6 +1096,7 @@ function cloudQueue(){
 // o usuario apagou de fato (lista de tombstones). Nunca apaga "o que nao esta na lista".
 function cloudPush(){
   if(!cloudOn||!cloudUser)return Promise.resolve();
+  if(_somenteConsulta){setSync('Só consulta — este aparelho não envia nada',true);return Promise.resolve();}
   setSync('Salvando na nuvem…');
   var jobs=[
     _pushTable('emprestimos', loans.map(loanToRow), loans.map(function(l){return l.id;})),
@@ -1014,6 +1118,17 @@ function _pushTable(table, rows, ids){
   var enviar = rows.filter(function(r){return r&&r.id&&pend.indexOf(r.id)>=0;});
   var p = enviar.length ? sb.from(table).upsert(enviar,{onConflict:'id'}) : Promise.resolve({error:null});
   return Promise.resolve(p).then(function(res){
+    if(res&&res.error&&_recusaDaNuvem(res.error)==='consulta'){
+      _definirConsulta(true);
+      throw res.error;
+    }
+    if(res&&res.error&&_recusaDaNuvem(res.error)==='trava'){
+      // Uma linha recusada derruba o lote inteiro. Manda uma a uma: as boas
+      // sobem, a recusada vai para a lixeira e a nuvem volta a valer para ela.
+      return _enviarUmaAUma(table,enviar).then(function(){return {error:null};});
+    }
+    return res;
+  }).then(function(res){
     if(res&&res.error)throw res.error;
     // so limpa a marca de pendente do que realmente foi enviado e aceito
     clearDirty(table, pend.filter(function(id){return ids.indexOf(id)>=0;}));
@@ -1030,6 +1145,116 @@ function _pushTable(table, rows, ids){
       });
   });
 }
+// 18/12 — Lê o motivo de uma recusa da nuvem (as travas do Supabase).
+function _recusaDaNuvem(err){
+  var m=String((err&&(err.message||err.details||err.hint))||err||'');
+  if(m.indexOf('APARELHO_NAO_PRINCIPAL')>=0)return 'consulta';
+  if(m.indexOf('HISTORICO_ENCOLHEU')>=0||m.indexOf('REABRIR_BLOQUEADO')>=0)return 'trava';
+  return '';
+}
+var _recusadas=[];
+function _enviarUmaAUma(table,rows){
+  var seq=Promise.resolve();
+  rows.forEach(function(r){
+    seq=seq.then(function(){
+      return Promise.resolve(sb.from(table).upsert([r],{onConflict:'id'})).then(function(res){
+        if(!(res&&res.error))return;
+        var tipo=_recusaDaNuvem(res.error);
+        if(tipo==='consulta'){_definirConsulta(true);throw res.error;}
+        if(tipo!=='trava')throw res.error;
+        // A nuvem recusou ESTA versão. Guarda a versão do aparelho na lixeira
+        // (nada se perde), tira a marca de pendente e deixa a nuvem valer.
+        var lista=table==='emprestimos'?loans:table==='inadimplentes'?inadimplentes:clients;
+        var reg=(lista||[]).find(function(x){return x&&x.id===r.id;});
+        clearDirty(table,[r.id]);
+        _recusadas.push((reg&&reg.name)||r.name||r.id);
+        if(reg)return guardarNaLixeira(_tipoDaTabela(table),JSON.parse(JSON.stringify(reg))).catch(function(){});
+      });
+    });
+  });
+  return seq.then(function(){
+    if(_recusadas.length&&typeof showToast==='function'){
+      showToast('A nuvem recusou uma alteração que apagaria histórico ou reabriria quitado ('
+        +_recusadas.slice(0,3).join(', ')+'). A versão deste aparelho foi para a lixeira.','error');
+    }
+    _recusadas=[];
+  });
+}
+// 18/12 — Lê na nuvem quem é o aparelho principal. Sem a tabela (proteção ainda
+// não instalada) tudo continua como antes.
+function _carregarPrincipal(){
+  if(!cloudOn||!cloudUser||!sb)return Promise.resolve();
+  return Promise.resolve(sb.from('config_conta').select('aparelho_principal,aparelho_nome,definido_em').maybeSingle())
+    .then(function(res){
+      if(res&&res.error){_principalInfo=null;return;}       // tabela não existe ainda
+      _principalInfo=(res&&res.data)||{aparelho_principal:null};
+      var p=_principalInfo.aparelho_principal;
+      _definirConsulta(!!p&&p!==APARELHO_ID);
+    }).catch(function(){/* sem rede: mantém o último estado conhecido */});
+}
+function tornarPrincipal(){
+  if(!cloudOn||!cloudUser){showToast('Entre na conta, com internet, para fazer isso.','error');return;}
+  pedirConfirmacao({titulo:'Tornar este aparelho o principal?',
+    texto:'Daqui para a frente SÓ este aparelho ('+APARELHO_NOME+') vai poder lançar e alterar. '
+      +'Computador, outros navegadores e versões antigas do app ficam só para consulta.\n\n'
+      +'Faça isso no telefone que você usa no dia a dia.',
+    ok:'Tornar principal'},function(){
+    Promise.resolve(sb.rpc('definir_aparelho_principal',{p_aparelho:APARELHO_ID,p_nome:APARELHO_NOME}))
+      .then(function(res){
+        if(res&&res.error){
+          var m=String(res.error.message||'');
+          showToast(m.indexOf('JA_EXISTE_PRINCIPAL')>=0?'Já existe outro aparelho principal. Só ele pode passar o posto.'
+            :'Não deu certo: '+m,'error');
+          return;
+        }
+        showToast('Pronto: este é o aparelho principal.');
+        return _carregarPrincipal().then(function(){if(typeof _repintarConta==='function')_repintarConta();});
+      }).catch(function(){showToast('Sem conexão. Tente de novo com internet.','error');});
+  });
+}
+// 18/12 — Últimas alterações gravadas pela nuvem (quem, quando, o quê).
+function abrirAuditoria(){
+  if(!cloudOn||!cloudUser){showToast('Precisa de internet e da conta.','error');return;}
+  Promise.resolve(sb.from('auditoria').select('quando,tabela,nome,acao,resumo,aparelho_nome,antes,depois')
+    .order('quando',{ascending:false}).limit(60)).then(function(res){
+    if(res&&res.error){showToast('O registro de alterações ainda não foi instalado na nuvem.','warn');return;}
+    var p=function(n){return (n<10?'0':'')+n;};
+    var linhas=((res&&res.data)||[]).map(function(a){
+      var d=new Date(a.quando),q=isNaN(d.getTime())?'':p(d.getDate())+'/'+p(d.getMonth()+1)+' '+p(d.getHours())+':'+p(d.getMinutes());
+      var tipo=a.tabela==='emprestimos'?'Empréstimo':a.tabela==='inadimplentes'?'Inadimplente':a.tabela==='clientes'?'Cliente':'Conta';
+      var res2=String(a.resumo||a.acao||'');
+      var cor=(res2==='APAGADO'||res2==='REABERTO')?'var(--rd)':res2==='QUITADO'?'var(--gr)':'var(--tx)';
+      return '<div class="ext"><div class="ext-t" style="color:'+cor+'">'+esc(res2.charAt(0)+res2.slice(1).toLowerCase())
+        +' · '+esc(a.nome||'')+'</div><div class="ext-d">'+esc(q)+' · '+esc(tipo)+' · '+esc(a.aparelho_nome||'aparelho sem identificação')+'</div></div>';
+    }).join('')||'<div class="ext" style="color:var(--dim2)">Nenhuma alteração registrada ainda.</div>';
+    modal('<div class="modal-header"><span class="modal-title">Últimas alterações</span>'
+      +'<button class="modal-close" onclick="closeModal()" aria-label="Fechar">'+sv(I.x,18)+'</button></div>'
+      +'<div style="font-size:12.5px;color:var(--dim);line-height:1.5;margin-bottom:10px">Gravado pela própria nuvem. '
+      +'Nenhum aparelho consegue apagar este registro.</div><div class="bloco plano">'+linhas+'</div>');
+  }).catch(function(){showToast('Sem conexão.','error');});
+}
+function _blocoPrincipalHtml(){
+  if(!(cloudOn&&cloudUser))return '';
+  var h='<div class="sec"><span class="sec-t">Aparelho principal</span></div><div style="margin:0 14px">';
+  var pi=_principalInfo;
+  if(!pi){
+    h+='<div style="font-size:12.5px;color:var(--am);line-height:1.5">A proteção da nuvem ainda não foi instalada '
+      +'(roteiro do Supabase de 18/12). Até lá, qualquer aparelho conectado pode alterar os dados.</div>';
+  }else if(!pi.aparelho_principal){
+    h+='<div style="font-size:12.5px;color:var(--am);line-height:1.5;margin-bottom:8px">Nenhum aparelho principal '
+      +'escolhido. Enquanto isso, qualquer aparelho conectado pode alterar os dados.</div>'
+      +'<button class="btn btn-ac" onclick="tornarPrincipal()">Tornar este aparelho o principal</button>';
+  }else if(pi.aparelho_principal===APARELHO_ID){
+    h+='<div style="font-size:12.5px;color:var(--gr);font-weight:600;line-height:1.5">Este é o aparelho principal ('
+      +esc(APARELHO_NOME)+'). Só ele lança e altera.</div>';
+  }else{
+    h+='<div style="font-size:12.5px;color:var(--rd);font-weight:600;line-height:1.5">Este aparelho é só para consulta. '
+      +'O principal é: '+esc(pi.aparelho_nome||'outro aparelho')+'.</div>';
+  }
+  h+='<button class="btn btn-gh" style="margin-top:8px" onclick="abrirAuditoria()">Ver últimas alterações</button></div>';
+  return h;
+}
+
 // Junta nuvem + aparelho SEM perder o que foi feito offline.
 // so na nuvem -> entra | so no aparelho -> fica (e sobe) | nos dois -> sujo vence local, senao vence a nuvem
 function _mergeTable(table,cloudArr,localArr,nuvemRespondeu){
@@ -1040,7 +1265,8 @@ function _mergeTable(table,cloudArr,localArr,nuvemRespondeu){
     if(isTomb(table,c.id))return;           // apagado aqui: nao ressuscita
     seen[c.id]=1;
     var l=localById[c.id];
-    out.push((l&&isDirty(table,c.id))?l:c); // sujo => o aparelho manda
+    // 18/12 — aparelho de consulta nunca vence a nuvem.
+    out.push((l&&!_somenteConsulta&&isDirty(table,c.id))?l:c); // sujo => o aparelho manda
   });
   (localArr||[]).forEach(function(l){
     if(!l||!l.id||seen[l.id])return;
@@ -1118,11 +1344,11 @@ function cloudPull(){
   if(!cloudOn||!cloudUser)return Promise.resolve();
   _pullEmAndamento=true;                       // D9 — segura o envio automatico
   setSync('Atualizando…');
-  var ciclo=Promise.all([
+  var ciclo=_carregarPrincipal().then(function(){return Promise.all([
     sb.from('emprestimos').select('*'),
     sb.from('clientes').select('*'),
     sb.from('inadimplentes').select('*')
-  ]).then(function(res){
+  ]);}).then(function(res){
     for(var i=0;i<res.length;i++){if(res[i].error)throw res[i].error;}
     var cl=res[0].data||[], cc=res[1].data||[], ci=res[2].data||[];
     var cloudEmpty=(cl.length+cc.length+ci.length)===0;
@@ -1145,6 +1371,7 @@ function cloudPull(){
     inadimplentes=_mergeTable('inadimplentes',ci.map(rowToInad),inadimplentes,true);
     _guardarOsQueSumiram();                   // M5 — lixeira + aviso, sem travar a fusao
     migrateLoans(loans);
+    _marcarAntigos(loans);_marcarAntigos(inadimplentes);   // 18/12
     _ledgerInvalidate();               // veio coisa nova da nuvem: refaz o razao
     _saveLocal(); _saveInadLocal();
     // Só agora, com os dados de verdade na mão, os juros automáticos podem
@@ -1152,8 +1379,12 @@ function cloudPull(){
     accrueTudo();
     renderAll(); updateInadBadge();
     migrateDocsToCloud();
+    // 18/12 — cópia completa do dia dentro do Supabase (uma por dia; a função
+    // não faz nada se a de hoje já existe). Sem a proteção instalada, só falha calada.
+    if(!_somenteConsulta&&sb.rpc)Promise.resolve(sb.rpc('copia_diaria')).catch(function(){});
+    _pintarAvisoConsulta();
     // sobrou algo feito offline (ou alguma exclusao)? sobe agora.
-    if(pendingCount()>0)return cloudPush();
+    if(pendingCount()>0&&!_somenteConsulta)return cloudPush();
     setSync('Sincronizado ✓',true);
   }).catch(function(e){
     if(console)console.error('cloudPull',e);
@@ -1325,6 +1556,7 @@ function _showApp(){
   pintarIcones();
   goScreen('home');
   updateInadBadge();afterUnlock();
+  _pintarAvisoConsulta();   // 18/12 — aparelho de consulta avisa logo ao abrir
 }
 
 // ============================================================
@@ -1890,30 +2122,39 @@ function payParcela(loanId,pid,forma){
   save(loanId);renderAll();
   showToast('✅ Parcela '+p.n+' paga ('+fmt(p.currentAmount)+')');
 }
-// Juro de atraso de UMA parcela, só quando o dono manda. Mesma conta que a
-// rolagem automática fazia: juro da taxa do empréstimo sobre o valor da parcela,
-// lançado na data do vencimento, e o vencimento vai um mês para a frente.
+// Juro de atraso de UMA parcela, só quando o dono manda (17/12/2026).
+// 1º passo: o app pergunta a taxa, já preenchida com CONFIG.JURO_ATRASO_PARCELA
+//           (30%). Você pode trocar. Ela NÃO é a taxa do empréstimo.
+// 2º passo: mostra o valor do juro e pede confirmação. Só aí grava.
+// Conta: taxa sobre o valor TOTAL da parcela, lançada na data do vencimento;
+// o vencimento vai um mês para a frente. A taxa do empréstimo não muda.
 function cobrarJuroParcela(loanId,pid){
   var l=loans.find(function(x){return x.id===loanId;});if(!l||!l.parcelas)return;
   var p=l.parcelas.find(function(x){return x.id===pid;});if(!p||p.paid)return;
-  var tx=parseFloat(l.interest)||0;
-  if(!(tx>0)||daysUntil(p.dueDate)>=0)return;
-  var antes=parseFloat(p.currentAmount)||0;
-  var juros=parseFloat((antes*tx/100).toFixed(2));
-  var novoVenc=addMonths(p.dueDate,1);
-  pedirConfirmacao({titulo:'Cobrar '+fmt(juros)+' de juro da '+p.n+'ª parcela?',
-    texto:esc(l.name)+' · venceu em '+fmtDate(p.dueDate)+'.\n'+tx+'% sobre '+fmt(antes)+': a parcela passa a '
-      +fmt(_r2(antes+juros))+' e vence em '+fmtDate(novoVenc)+'.',
-    ok:'Cobrar juro'},function(){
-    var venc=p.dueDate;
-    p.currentAmount=_r2(antes+juros);
-    p.dueDate=novoVenc;
-    l.history=l.history||[];
-    l.history.push({date:venc,type:'renovacao',value:antes,rate:l.interest,
-      note:'Parcela '+p.n+': juro de atraso cobrado pelo dono, '+tx+'%: +'+fmt(juros)+'. Novo saldo da parcela: '+fmt(p.currentAmount)});
-    syncParceledLoan(l);
-    save(loanId);renderAll();
-    showToast('Juro de '+fmt(juros)+' lançado na '+p.n+'ª parcela');
+  if(daysUntil(p.dueDate)>=0)return;
+  pedirTexto({titulo:'Juro de atraso da '+p.n+'ª parcela',
+    texto:esc(l.name)+' · venceu em '+fmtDate(p.dueDate)+'. Qual a porcentagem?',
+    rotulo:'Juro de atraso (%)',tipo:'number',valor:String(CONFIG.JURO_ATRASO_PARCELA||'30'),ok:'Continuar'},
+  function(v){
+    var tx=parseFloat(String(v).replace(',','.'));
+    if(!(tx>0)||tx>100){showToast('Porcentagem inválida. Nada foi lançado.','error');return;}
+    var antes=parseFloat(p.currentAmount)||0;
+    var juros=parseFloat((antes*tx/100).toFixed(2));
+    var novoVenc=addMonths(p.dueDate,1);
+    pedirConfirmacao({titulo:'Cobrar '+fmt(juros)+' de juro da '+p.n+'ª parcela?',
+      texto:esc(l.name)+' · venceu em '+fmtDate(p.dueDate)+'.\n'+tx+'% sobre '+fmt(antes)+': a parcela passa a '
+        +fmt(_r2(antes+juros))+' e vence em '+fmtDate(novoVenc)+'.',
+      ok:'Cobrar juro'},function(){
+      var venc=p.dueDate;
+      p.currentAmount=_r2(antes+juros);
+      p.dueDate=novoVenc;
+      l.history=l.history||[];
+      l.history.push({date:venc,type:'renovacao',value:antes,rate:tx,
+        note:'Parcela '+p.n+': juro de atraso cobrado pelo dono, '+tx+'%: +'+fmt(juros)+'. Novo saldo da parcela: '+fmt(p.currentAmount)});
+      syncParceledLoan(l);
+      save(loanId);renderAll();
+      showToast('Juro de '+fmt(juros)+' lançado na '+p.n+'ª parcela');
+    });
   });
 }
 function renderParcelasList(loan){
@@ -2025,8 +2266,11 @@ function _formaHtml(rot,margem){
 function _comForma(o,f){f=_formaOk(f);if(f)o.forma=f;return o;}
 // Pagamento do período indo para o histórico (renovar, quitar): leva a forma junto.
 function _pagParaHist(p){
-  return _comForma({date:p.date,type:'pagamento_parcial',value:p.value,note:p.note||'',
+  var h=_comForma({date:p.date,type:'pagamento_parcial',value:p.value,note:p.note||'',
     vencimento:p.vencimento||''},p.forma);
+  // 18/12 — o pagamento leva para o histórico a hora e o aparelho em que foi lançado.
+  if(p.registradoEm!==undefined){h.registradoEm=p.registradoEm;h.aparelho=p.aparelho||'';}
+  return h;
 }
 // DATA DO PAGAMENTO. Vale do dia SEGUINTE ao último lançamento que mexe no
 // juro (empréstimo, valor adicional, rolagem, desconto, ajuste) até hoje.
@@ -2272,7 +2516,7 @@ function _ledgerCalc(loan){
     eventos.push({_hi:hi,date:h.date||'',type:h.type||'',value:parseFloat(h.value)||0,
       note:h.note||h.description||'',rate:h.rate,atual:false,
       // capital: usado só pelo ramo 'ajuste' — é a diferença SEM o juro (ver C3).
-      capital:h.capital,forma:h.forma,
+      capital:h.capital,forma:h.forma,reg:h.registradoEm,ap:h.aparelho,
       juros:h.juros,risco:h.risco,
       pagamentoOriginal:h.pagamentoOriginal});
     // ESTORNO — leia com atenção, aqui mora uma armadilha.
@@ -2301,7 +2545,7 @@ function _ledgerCalc(loan){
   (loan.payments||[]).forEach(function(p){
     if(!p)return;
     eventos.push({date:p.date||'',type:'pagamento_parcial',value:parseFloat(p.value)||0,
-      note:p.note||'',rate:null,atual:true,forma:p.forma});
+      note:p.note||'',rate:null,atual:true,forma:p.forma,reg:p.registradoEm,ap:p.aparelho});
   });
   // 2) ordenar por data e, no mesmo dia, pela ordem real dos fatos (estável).
   //    A chave de ordem sai uma vez por evento — dentro do comparador ela seria
@@ -2341,7 +2585,7 @@ function _ledgerCalc(loan){
     var r=_ledgerRate(loan,e),t=e.type||'',V=R(e.value);
     var linha={data:e.date,tipo:t,rotulo:'',valor:V,sinal:'',parteJuros:0,parteCapital:0,
       juroCobrado:0,saldoDepois:0,nota:e.note,atual:!!e.atual,periodo:periodo,
-      estornado:!!e.estornado,forma:_formaOk(e.forma)};
+      estornado:!!e.estornado,forma:_formaOk(e.forma),registradoEm:e.reg||'',aparelho:e.ap||''};
     if(t==='emprestimo'||t==='empréstimo'){
       var jn=R(V*r);
       capitalEmprestado=R(capitalEmprestado+V);
@@ -3023,8 +3267,11 @@ function accrueTudo(){
   // "não deve somar mais nenhum valor sem minha autorização"). O juro do atraso
   // de parcela agora só entra pelo botão "Cobrar juro do atraso", parcela a
   // parcela, com confirmação. accrueParcelas() continua existindo, mas não é
-  // mais chamada ao abrir o app. Inadimplente continua como estava.
-  return accrueInadimplentes();
+  // mais chamada ao abrir o app.
+  // 18/12/2026 — INADIMPLENTE TAMBÉM NÃO (decisão do dono em 17/12, opção A):
+  // o juro do inadimplente só entra pelo botão "Cobrar juro do mês" da ficha
+  // (cobrarJuroInad). Nada é somado sozinho ao abrir o app.
+  return false;
 }
 // ============================================================
 // D1 — SERVICE WORKER: O APP ABRE SEM INTERNET
@@ -3043,7 +3290,18 @@ function registrarServiceWorker(){
     if(typeof navigator==='undefined'||!navigator.serviceWorker)return;
     if(typeof location==='undefined'||location.protocol==='file:')return;
     // Caminhos RELATIVOS: o app e publicado numa subpasta do GitHub Pages.
+    // 18/12 — quando a versão nova assume o comando, recarrega uma vez (se não
+    // houver janela aberta no meio de um lançamento) para não ficar rodando a velha.
+    var _recarregou=false;
+    navigator.serviceWorker.addEventListener('controllerchange',function(){
+      if(_recarregou)return;
+      var aberto=(document.querySelector&&document.querySelector('#modal-container .modal'))
+        ||(typeof currentScreen!=='undefined'&&currentScreen==='receber');
+      if(aberto){showToast('Versão nova instalada — feche e abra o app');return;}
+      _recarregou=true;location.reload();
+    });
     navigator.serviceWorker.register('./sw.js',{scope:'./'}).then(function(reg){
+      if(reg&&reg.update)try{reg.update();}catch(e){}
       if(!reg||!reg.addEventListener)return;
       reg.addEventListener('updatefound',function(){
         var novo=reg.installing;
@@ -4237,6 +4495,7 @@ function extratoHtml(loan,semFiltro){
         +'<div class="ext-s">saldo '+fmt(li.saldoDepois)+'</div></div>'
       +'</div>'
       +(sub?'<div class="ext-sub">'+sub+'</div>':'')
+      +(li.registradoEm?'<div class="ext-sub" style="color:var(--dim2)">'+esc(_fmtRegistro(li))+'</div>':'')
       +'</div>';
   }).join('');
   if(!linhas)linhas='<div class="ext" style="color:var(--dim2);font-size:12.5px">'
@@ -4488,6 +4747,7 @@ function renderConta(){
 
   // Rede de segurança: cópias automáticas, lixeira, conferir contas e cópia
   // legível. Fica depois da parte de acesso e antes de sair da conta.
+  html+=_blocoPrincipalHtml();   // 18/12 — aparelho principal + registro de alterações
   html+=_blocoRedeSegurancaHtml();
 
   if(logado){
@@ -5613,6 +5873,11 @@ function openHistory(id){
     +((!l.paid&&!ehInad&&!parceled)
       ?'<button class="btn btn-ac" style="margin-top:14px" onclick="closeModal();abrirReceber(\''+_js(id)+'\')">'
        +'Registrar pagamento</button>':'')
+    // 18/12 — juro do inadimplente só quando o dono manda.
+    +((ehInad&&!inadCongelado(l)&&l.dueDate&&daysUntil(l.dueDate)<0)
+      ?'<button class="btn btn-gh" style="margin-top:14px" onclick="closeModal();cobrarJuroInad(\''+_js(id)+'\')">'
+       +'Cobrar juro do mês ('+fmt(_r2((parseFloat(l.currentAmount)||0)*(parseFloat(l.interest)||0)/100))+')</button>'
+      :'')
     // M2 — congelar/descongelar o juro deste inadimplente, direto da ficha.
     +(ehInad
       ?'<button class="btn btn-gh" style="margin-top:14px;color:var(--am)" onclick="closeModal();'
@@ -5950,7 +6215,7 @@ function _moveClientToInadExec(key,motivo){
 // usa em "Dinheiro emprestado" — dois números diferentes para a mesma pergunta,
 // um em cada tela, é erro que este projeto já cometeu uma vez.
 function renderInad(){
-  accrueInadimplentes();
+  // 18/12 — sem juro automático aqui (ver accrueTudo).
   var alvo=document.getElementById('inad-list');
   if(!alvo)return;
   updateInadBadge();
@@ -6048,12 +6313,35 @@ function _congelarInadExec(id){
   var i=(inadimplentes||[]).find(function(x){return x.id===id;});if(!i)return;
   // Acerta primeiro o que ja venceu ate hoje: assim o congelamento comeca de um
   // ponto limpo, e ninguem fica devendo um mes que o app ainda nao tinha somado.
-  accrueInadimplentes();
+  // 18/12 — não acerta mais juro antes de congelar: juro só pelo botão.
   i.history=i.history||[];
   i.history.push({date:today(),type:'congelamento',value:0,
     note:'Juro congelado por decisão do dono. Saldo parado em '+fmt(getBalance(i))+'.'});
   saveInad(id);renderAll();
   showToast('❄️ Juro congelado — o saldo parou de crescer');
+}
+// 18/12/2026 — UM mês de juro do inadimplente, só quando o dono aperta.
+// Mesma conta que o automático fazia: taxa sobre o saldo, lançada na data do
+// vencimento, e o vencimento anda um ciclo. Mais de um mês atrasado? Aperta de novo.
+function cobrarJuroInad(id){
+  var i=(inadimplentes||[]).find(function(x){return x.id===id;});if(!i)return;
+  if(inadCongelado(i)){showToast('O juro deste cliente está congelado.','warn');return;}
+  if(!i.dueDate||daysUntil(i.dueDate)>=0){showToast('Ainda não venceu: não há juro a cobrar.','warn');return;}
+  var antes=parseFloat(i.currentAmount)||0,tx=parseFloat(i.interest)||0;
+  var juros=_r2(antes*tx/100);
+  pedirConfirmacao({titulo:'Cobrar '+fmt(juros)+' de juro de '+i.name+'?',
+    texto:tx+'% sobre '+fmt(antes)+' (venceu em '+fmtDate(i.dueDate)+'). O saldo passa a '+fmt(_r2(antes+juros))+'.',
+    ok:'Cobrar juro'},function(){
+    var venc=i.dueDate;
+    i.currentAmount=_r2(antes+juros);
+    i.dueDate=addDays(i.dueDate,CONFIG.CICLO_DIAS);
+    i.history=i.history||[];
+    i.history.push({date:venc,type:'renovacao',value:antes,rate:tx,
+      note:'Juros de inadimplencia '+tx+'% cobrado pelo dono: +'+fmt(juros)+'. Novo saldo: '+fmt(i.currentAmount)});
+    i.lastAccrual=today();
+    saveInad(id);renderAll();
+    showToast('Juro de '+fmt(juros)+' lançado para '+i.name);
+  });
 }
 function descongelarInad(id){
   var i=(inadimplentes||[]).find(function(x){return x.id===id;});if(!i)return;
@@ -7032,16 +7320,32 @@ function restoreBackup(){
 
   // (2) O que o dono precisa ver ANTES de decidir.
   var arqEmp=p.loans||[], arqCli=p.clients||[], arqInad=p.inadimplentes||[];
-  var somEmp=_ausentesDoArquivo(loans,arqEmp);
-  var somCli=_ausentesDoArquivo(clients,arqCli);
-  var somInad=_ausentesDoArquivo(inadimplentes,arqInad);
-  var apagar=somEmp.length+somCli.length+somInad.length;
+  // 18/12/2026 — RESTAURAR SÓ ACRESCENTA. Antes, restaurar punha o arquivo
+  // inteiro no lugar e apagava o que não estava nele: foi assim que os
+  // lançamentos da tarde de 11/12 sumiram. Agora entra só o que FALTA aqui;
+  // o que já existe continua exatamente como está, e nada é apagado.
+  var novosEmp=_ausentesDoArquivo(arqEmp,loans);
+  var novosCli=_ausentesDoArquivo(arqCli,clients);
+  var novosInad=_ausentesDoArquivo(arqInad,inadimplentes);
+  var somEmp=[],somCli=[],somInad=[];
+  var apagar=0;
   var noArquivo=arqEmp.length+arqCli.length+arqInad.length;
   var hojeTem=loans.length+clients.length+(inadimplentes||[]).length;
 
+  var nNovos=novosEmp.length+novosCli.length+novosInad.length;
   var msg='Data do arquivo: '+_dataDoArquivo(p.exportedAt)+'.\n'
     +'O arquivo tem '+noArquivo+' registro'+(noArquivo===1?'':'s')+'. '
-    +'Hoje existem '+hojeTem+' neste aparelho.\n\n';
+    +'Hoje existem '+hojeTem+' neste aparelho.\n\n'
+    +(nNovos>0
+      ?'VÃO VOLTAR '+nNovos+' registro'+(nNovos===1?'':'s')+' que não existe'+(nNovos===1?'':'m')+' mais aqui'
+        +(nNovos<=10?': '+novosEmp.concat(novosInad).concat(novosCli).map(function(o){return o.name||'(sem nome)';})
+          .filter(function(n,k,a){return a.indexOf(n)===k;}).join(', '):'')+'.\n'
+      :'Nada a trazer de volta: tudo que está no arquivo já existe aqui.\n')
+    +'O que já existe aqui NÃO muda e nada é apagado.\n\n';
+  if(nNovos===0){
+    pedirConfirmacao({titulo:'Nada para restaurar',texto:msg,ok:'Fechar',cancelar:'Fechar'},function(){});
+    return;
+  }
   if(apagar>0){
     msg+='VÃO SER APAGADOS '+apagar+' registro'+(apagar===1?'':'s')+' — aqui e na nuvem, em todos os aparelhos.';
     // Com poucos, mostra os nomes: numero sozinho nao deixa ninguem decidir.
@@ -7054,9 +7358,9 @@ function restoreBackup(){
       msg+='\n'+nomes.join(', ')+'.';
     }
   }else{
-    msg+='Nenhum registro será apagado: tudo que existe hoje também está no arquivo.';
+    msg+='Nenhum registro será apagado.';
   }
-  msg+='\n\nAntes de substituir, o app vai baixar sozinho uma cópia do estado atual.';
+  msg+='\n\nAntes, o app vai baixar sozinho uma cópia do estado atual.';
 
   pedirConfirmacao({titulo:'Restaurar este backup?',texto:msg,
     ok:'Continuar',cancelar:'Cancelar',perigo:apagar>0},function(){
@@ -7064,7 +7368,7 @@ function restoreBackup(){
     _backupAntesDeRestaurar().then(function(){
       // (4) Palavra digitada — folha do proprio app, nao o prompt do navegador.
       pedirTexto({titulo:'Confirmação final',
-        texto:'Digite a palavra RESTAURAR para substituir os dados deste aparelho e da nuvem.',
+        texto:'Digite a palavra RESTAURAR para trazer de volta o que falta. Nada que existe hoje será alterado.',
         rotulo:'Digite RESTAURAR',dica:'RESTAURAR'},function(v){
         if(String(v||'').trim().toUpperCase()!=='RESTAURAR'){
           showToast('Restauração cancelada — nada foi alterado.','warn');
@@ -7080,6 +7384,28 @@ function restoreBackup(){
 }
 // Aplica de verdade. So chega aqui depois dos quatro passos acima.
 function _restoreBackupExec(p){
+  // 18/12/2026 — só acrescenta o que falta. Ver restoreBackup().
+  try{
+    var add=function(atuais,doArquivo){
+      var tem={};(atuais||[]).forEach(function(o){if(o&&o.id)tem[o.id]=1;});
+      var novos=(doArquivo||[]).filter(function(o){return o&&o.id&&!tem[o.id];});
+      _marcarAntigos(novos);
+      return novos;
+    };
+    var nE=add(loans,p.loans),nC=add(clients,p.clients||[]),nI=add(inadimplentes,p.inadimplentes||[]);
+    loans=loans.concat(nE);clients=clients.concat(nC);inadimplentes=(inadimplentes||[]).concat(nI);
+    migrateLoans(loans);
+    var docs0=p.docs||{};var keys0=Object.keys(docs0);
+    var wd=keys0.length?Promise.all(keys0.map(function(k){return docSet(k,docs0[k]).catch(function(){});})):Promise.resolve();
+    wd.then(function(){
+      if(nC.length)markDirty('clientes',nC.map(function(c){return c.id;}));
+      save(nE.map(function(l){return l.id;}));
+      saveInad(nI.map(function(i){return i.id;}));
+      renderAll();closeModal();
+      showToast('✅ '+(nE.length+nC.length+nI.length)+' registro(s) trazido(s) de volta. Nada foi apagado.');
+    });
+    return;
+  }catch(e0){showToast('Arquivo inválido','error');return;}
   try{
     // Restaurar significa "este arquivo passa a ser a verdade". O que existe
     // aqui e NAO esta no arquivo vira exclusao de verdade — sem isto, esses
@@ -7454,6 +7780,8 @@ function restaurarDaLixeira(id){
 // outra vez, de propósito: é barato e fecha a porta.
 function _restaurarDaLixeiraExec(item){
   var reg=item.registro, tipo=item.tipo, id=reg.id;
+  if(_somenteConsulta){_bloqueioConsulta();return;}   // 18/12
+  _marcarAntigos([reg]);   // 18/12 — linhas antigas não ganham a data de hoje
   var tabela=_segTabelaDoTipo(tipo);
   if(tabela)dropTombstones(tabela,[id]);   // página de documento não tem tabela
   // T4 — PÁGINA DE DOCUMENTO. Volta a chave da foto para o FIM da lista do
@@ -7933,6 +8261,7 @@ function _pendenciaReabrirExec(id){
   l.paid=false;
   l.history=l.history||[];
   l.history.push({type:'ajuste',date:today(),value:0,capital:0,
+    reabertura:true,   // 18/12 — a trava da nuvem só aceita reabrir com esta marca
     note:'Encerramento de pendência antiga: registro reaberto. O cadastro mostrava '
       +fmt(p.cartao)+' e o extrato, '+fmt(p.extrato)+'. Vale o extrato.'});
   save(id);renderAll();
