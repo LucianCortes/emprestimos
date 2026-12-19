@@ -604,7 +604,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 // tinha resposta.
 // REGRA AO PUBLICAR: trocar esta data E a do `var VERSAO` dentro do sw.js.
 // As duas, sempre juntas, com o mesmo valor.
-var VERSAO_APP = '2026-12-18.1';
+var VERSAO_APP = '2026-12-19.1';
 
 var CONFIG = {
 
@@ -2157,6 +2157,55 @@ function cobrarJuroParcela(loanId,pid){
     });
   });
 }
+// Mandar UMA parcela vencida para o FIM do parcelamento, com juro de atraso,
+// só quando o dono manda (decisão de 19/12/2026, caso da Aline).
+// Mesma conta do "cobrar juro do atraso": taxa (30% sugerido) sobre o valor
+// TOTAL da parcela, lançada na data do vencimento antigo. A diferença é só o
+// novo vencimento: um mês depois da última parcela, e ela passa a ser a última
+// da lista (as parcelas são renumeradas na nova ordem). As outras parcelas e a
+// taxa do empréstimo não mudam.
+function _podeMandarFim(loan,p){
+  if(!loan||!loan.parcelas||!p||p.paid)return false;
+  var idx=loan.parcelas.indexOf(p);
+  return loan.parcelas.some(function(x,i){return i>idx&&!x.paid;});
+}
+function mandarParcelaFim(loanId,pid){
+  var l=loans.find(function(x){return x.id===loanId;});if(!l||!l.parcelas)return;
+  var p=l.parcelas.find(function(x){return x.id===pid;});if(!p||p.paid)return;
+  if(daysUntil(p.dueDate)>=0||!_podeMandarFim(l,p))return;
+  pedirTexto({titulo:'Mandar a '+p.n+'ª parcela para o fim',
+    texto:esc(l.name)+' · venceu em '+fmtDate(p.dueDate)+'. Qual a porcentagem de juro?',
+    rotulo:'Juro de atraso (%)',tipo:'number',valor:String(CONFIG.JURO_ATRASO_PARCELA||'30'),ok:'Continuar'},
+  function(v){
+    var tx=parseFloat(String(v).replace(',','.'));
+    if(!(tx>0)||tx>100){showToast('Porcentagem inválida. Nada foi lançado.','error');return;}
+    var antes=parseFloat(p.currentAmount)||0;
+    var juros=_r2(antes*tx/100);
+    var ultimo=l.parcelas.reduce(function(m,x){return (x!==p&&x.dueDate&&x.dueDate>m)?x.dueDate:m;},p.dueDate);
+    var novoVenc=addMonths(ultimo,1);
+    var nAntigo=p.n, total=l.parcelas.length;
+    pedirConfirmacao({titulo:'Mandar a '+nAntigo+'ª parcela para o fim?',
+      texto:esc(l.name)+' · venceu em '+fmtDate(p.dueDate)+'.\n'+tx+'% de juro sobre '+fmt(antes)+' = '+fmt(juros)
+        +'.\nEla passa a '+fmt(_r2(antes+juros))+', vira a '+total+'ª (última) e vence em '+fmtDate(novoVenc)
+        +'.\nAs outras parcelas não mudam.',
+      ok:'Mandar para o fim'},function(){
+      if(p.paid||l.parcelas.indexOf(p)<0)return;
+      var venc=p.dueDate;
+      p.currentAmount=_r2(antes+juros);
+      p.dueDate=novoVenc;
+      l.parcelas.splice(l.parcelas.indexOf(p),1);
+      l.parcelas.push(p);
+      l.parcelas.forEach(function(x,i){x.n=i+1;});
+      l.history=l.history||[];
+      l.history.push({date:venc,type:'renovacao',value:antes,rate:tx,
+        note:'Parcela '+nAntigo+' (venc. '+fmtDate(venc)+') mandada para o fim pelo dono: juro de atraso '+tx+'%: +'+fmt(juros)
+          +'. Agora é a '+p.n+'ª, vence em '+fmtDate(novoVenc)+'. Novo saldo da parcela: '+fmt(p.currentAmount)});
+      syncParceledLoan(l);
+      save(loanId);renderAll();
+      showToast('Parcela mandada para o fim: '+fmt(p.currentAmount)+' em '+fmtDate(novoVenc));
+    });
+  });
+}
 function renderParcelasList(loan){
   return loan.parcelas.map(function(p){
       var d=daysUntil(p.dueDate);
@@ -2169,7 +2218,9 @@ function renderParcelasList(loan){
           +'<span style="font-size:13.5px;font-weight:600">'+p.n+'ª parcela</span>'
           +'<span style="display:block;font-size:11.5px;color:'+sc+'">'+fmtDate(p.dueDate)+' · '+st+'</span>'
           +(podeJuro?'<button class="btn-txt" style="padding:4px 0;min-height:32px;font-size:12px;color:var(--am)"'
-            +' onclick="cobrarJuroParcela(\''+_js(loan.id)+'\',\''+_js(p.id)+'\')">cobrar juro do atraso</button>':'')
+            +' onclick="cobrarJuroParcela(\''+_js(loan.id)+'\',\''+_js(p.id)+'\')">cobrar juro do atraso</button>'
+            +(_podeMandarFim(loan,p)?'<button class="btn-txt" style="display:block;padding:4px 0;min-height:32px;font-size:12px;color:var(--am)"'
+            +' onclick="mandarParcelaFim(\''+_js(loan.id)+'\',\''+_js(p.id)+'\')">mandar para o fim</button>':''):'')
         +'</span>'
         +'<span style="display:flex;align-items:center;gap:9px;flex:none">'
         + din(p.currentAmount,14,p.paid?'var(--gr)':'var(--tx)')
